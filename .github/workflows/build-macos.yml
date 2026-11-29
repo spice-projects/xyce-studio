@@ -112,6 +112,10 @@ jobs:
       - name: unit tests
         if: matrix.enable
         run: |
+          if [ "${{ matrix.preset }}" = "asan" ]; then
+            # the vcpkg albor package is not instrumented, so its picture recorder carries stale libc++ container annotations
+            export ASAN_OPTIONS=detect_container_overflow=0
+          fi
           ./.build-${{ matrix.preset }}/tests/xyce-studio-tests
           if [ "${{ matrix.preset }}" != "release" ]; then
             ./.build-${{ matrix.preset }}/studio-tests/studio-tests

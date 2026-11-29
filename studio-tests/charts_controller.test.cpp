@@ -539,6 +539,11 @@ TEST(StudioChartsControllerChecks, the_second_east_axis_keeps_its_column_when_th
     controller.set_dataset(manager, steps, AbscissaScale::LINEAR);
     ChartEngine* chart = controller.add_chart();
     ASSERT_NE(chart, nullptr);
+    // start with the voltage so it keeps the west axis
+    chart->plot_series({manager.evaluate("V(out)")});
+    // add the current so it claims the first east axis
+    chart->plot_series({manager.evaluate("V(out)"), manager.evaluate("I(out)")});
+    // add the power so it claims the second east axis
     chart->plot_series({manager.evaluate("V(out)"), manager.evaluate("I(out)"), manager.evaluate("P(out)")});
     controller.rebuild_frames();
     ASSERT_EQ(controller.frames().size(), 1U);

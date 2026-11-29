@@ -27,6 +27,12 @@ if(NOT DEFINED VCPKG_OVERLAY_PORTS)
     set(VCPKG_OVERLAY_PORTS "${CMAKE_CURRENT_SOURCE_DIR}/.ports" CACHE STRING "vcpkg overlay ports")
 endif()
 
+# ccache cannot reliably spawn msvc through the quoted compiler path some windows runners expose, so the launcher stays posix-only
+if(WIN32)
+    set(CMAKE_C_COMPILER_LAUNCHER "")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "")
+endif()
+
 if(APPLE)
     # enable objective-c++ language for .mm files
     project(xyce-studio LANGUAGES CXX OBJCXX)
