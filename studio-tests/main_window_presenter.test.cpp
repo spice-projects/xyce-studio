@@ -614,7 +614,10 @@ TEST(StudioMainWindowPresenterChecks, a_successful_run_with_results_hides_the_ou
         std::ofstream file(netlist);
         file << "R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(1)\n.END\n";
     }
-    const PluginConfig config("/bin/echo");
+    // make the netlist stand in for the simulator, which only needs an executable path here
+    std::filesystem::permissions(netlist, std::filesystem::perms::owner_all);
+    // configure the run with that path
+    const PluginConfig config(netlist.string());
     FakeView view;
     studio::MainWindowPresenter presenter(view, config);
     presenter.set_run_output_handler([](const studio::RunOutput&, std::shared_ptr<TempOutputDirectory>) { return studio::RunOutputResult{.outcome = studio::RunOutputOutcome::Primary, .analysis_loaded = true}; });
@@ -761,7 +764,10 @@ TEST(StudioMainWindowPresenterChecks, a_successful_run_offers_its_output_to_the_
         std::ofstream file(netlist);
         file << "R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV FILE=ignored.csv V(1)\n.END\n";
     }
-    const PluginConfig config("/bin/echo");
+    // make the netlist stand in for the simulator, which only needs an executable path here
+    std::filesystem::permissions(netlist, std::filesystem::perms::owner_all);
+    // configure the run with that path
+    const PluginConfig config(netlist.string());
     FakeView view;
     studio::MainWindowPresenter presenter(view, config);
     bool called = false;
@@ -813,7 +819,10 @@ TEST(StudioMainWindowPresenterChecks, a_print_file_option_on_a_continuation_line
         std::ofstream file(netlist);
         file << "R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV\n+ FILE=requested.csv V(1)\n.END\n";
     }
-    const PluginConfig config("/bin/echo");
+    // make the netlist stand in for the simulator, which only needs an executable path here
+    std::filesystem::permissions(netlist, std::filesystem::perms::owner_all);
+    // configure the run with that path
+    const PluginConfig config(netlist.string());
     FakeView view;
     studio::MainWindowPresenter presenter(view, config);
     presenter.on_open_file(netlist);
@@ -1001,7 +1010,10 @@ TEST(StudioMainWindowPresenterChecks, a_plot_directive_never_reaches_the_run_net
         std::ofstream file(netlist);
         file << "R1 1 0 1k\n.TRAN 1m 10m\n.PLOT V(1)\n.END\n";
     }
-    const PluginConfig config("/bin/echo");
+    // make the netlist stand in for the simulator, which only needs an executable path here
+    std::filesystem::permissions(netlist, std::filesystem::perms::owner_all);
+    // configure the run with that path
+    const PluginConfig config(netlist.string());
     FakeView view;
     studio::MainWindowPresenter presenter(view, config);
     presenter.on_open_file(netlist);
@@ -1053,7 +1065,10 @@ TEST(StudioMainWindowPresenterChecks, a_netlist_without_end_keeps_its_analysis_i
         std::ofstream file(netlist);
         file << "R1 1 0 1k\n.TRAN 1m 10m\n";
     }
-    const PluginConfig config("/bin/echo");
+    // make the netlist stand in for the simulator, which only needs an executable path here
+    std::filesystem::permissions(netlist, std::filesystem::perms::owner_all);
+    // configure the run with that path
+    const PluginConfig config(netlist.string());
     FakeView view;
     studio::MainWindowPresenter presenter(view, config);
     presenter.on_open_file(netlist);
@@ -1076,7 +1091,10 @@ TEST(StudioMainWindowPresenterChecks, a_subcircuit_end_does_not_hide_the_missing
         std::ofstream file(netlist);
         file << "Title\n.SUBCKT sub 1 2\nR1 1 2 1k\n.ENDS\n.TRAN 1m 10m\n";
     }
-    const PluginConfig config("/bin/echo");
+    // make the netlist stand in for the simulator, which only needs an executable path here
+    std::filesystem::permissions(netlist, std::filesystem::perms::owner_all);
+    // configure the run with that path
+    const PluginConfig config(netlist.string());
     FakeView view;
     studio::MainWindowPresenter presenter(view, config);
     presenter.on_open_file(netlist);
@@ -1100,7 +1118,10 @@ TEST(StudioMainWindowPresenterChecks, a_comment_that_ends_in_end_does_not_move_t
         std::ofstream file(netlist);
         file << "Title\n* .END\nR1 1 0 1k\n.TRAN 1m 10m\n.END\n";
     }
-    const PluginConfig config("/bin/echo");
+    // make the netlist stand in for the simulator, which only needs an executable path here
+    std::filesystem::permissions(netlist, std::filesystem::perms::owner_all);
+    // configure the run with that path
+    const PluginConfig config(netlist.string());
     FakeView view;
     studio::MainWindowPresenter presenter(view, config);
     presenter.on_open_file(netlist);
@@ -1129,7 +1150,10 @@ TEST(StudioMainWindowPresenterChecks, an_unreadable_analysis_output_preserves_th
         std::ofstream file(netlist);
         file << "R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV FILE=requested.csv V(1)\n.END\n";
     }
-    const PluginConfig config("/bin/echo");
+    // make the netlist stand in for the simulator, which only needs an executable path here
+    std::filesystem::permissions(netlist, std::filesystem::perms::owner_all);
+    // configure the run with that path
+    const PluginConfig config(netlist.string());
     FakeView view;
     studio::MainWindowPresenter presenter(view, config);
     presenter.on_open_file(netlist);
@@ -1167,7 +1191,10 @@ TEST(StudioMainWindowPresenterChecks, the_run_hands_the_plot_directives_to_the_c
         std::ofstream file(netlist);
         file << "R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(1)\n.PLOT I(L1)\n.PLOT V(1)\n.END\n";
     }
-    const PluginConfig config("/bin/echo");
+    // make the netlist stand in for the simulator, which only needs an executable path here
+    std::filesystem::permissions(netlist, std::filesystem::perms::owner_all);
+    // configure the run with that path
+    const PluginConfig config(netlist.string());
     FakeView view;
     studio::MainWindowPresenter presenter(view, config);
     presenter.on_open_file(netlist);
