@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -5,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -451,6 +453,11 @@ TEST(StudioChartsPresenterChecks, an_adopted_dataset_opens_in_a_second_window) {
     EXPECT_EQ(second.active_dataset(), 0U);
     EXPECT_TRUE(second.dataset_closable(0));
     EXPECT_EQ(second.dataset_title(0), presenter.dataset_title(0));
+    // assert: the fresh window opens one empty chart over the shared dataset
+    EXPECT_EQ(second.chart_count(), 1U);
+    const auto adopted = second.plot_selection(0);
+    ASSERT_TRUE(adopted.has_value());
+    EXPECT_TRUE(std::none_of(adopted->expressions.begin(), adopted->expressions.end(), [](const studio::PlotExpression& expression) { return expression.selected; }));
     // assert: both windows share the parsed file instead of reading it twice
     EXPECT_GE(handed.use_count(), 2L);
     // act: adopt a missing dataset
@@ -787,6 +794,298 @@ TEST(StudioChartsPresenterChecks, a_time_domain_file_offers_the_fft_without_an_a
     ASSERT_TRUE(presenter.show_file(frequency));
     // assert: a frequency abscissa has no transform
     EXPECT_FALSE(presenter.fft_selection(0).has_value());
+    // release the scratch files
+    std::filesystem::remove_all(root, error);
+}
+
+TEST(StudioChartsPresenterChecks, a_disk_loaded_print_file_opens_an_empty_chart) {
+    // arrange: a csv whose columns carry two signals
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "presenter-empty-disk-chart";
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+    std::filesystem::create_directories(root, error);
+    const std::filesystem::path dataset = root / "tran.csv";
+    {
+        std::ofstream file(dataset);
+        file << "TIME,V(1),V(2)\n0,1,2\n1,2,3\n";
+    }
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    studio::ChartView view(&engine, &text);
+    studio::FourierResultsView results(&engine, &text);
+    studio::ChartsPresenter presenter(view, results, text);
+    // act: open the output file from disk
+    ASSERT_TRUE(presenter.show_file(dataset));
+    // assert: one chart waits for the user's expressions
+    ASSERT_EQ(presenter.chart_count(), 1U);
+    const auto selection = presenter.plot_selection(0);
+    ASSERT_TRUE(selection.has_value());
+    EXPECT_TRUE(std::none_of(selection->expressions.begin(), selection->expressions.end(), [](const studio::PlotExpression& expression) { return expression.selected; }));
+    // release the scratch files
+    std::filesystem::remove_all(root, error);
+}
+
+TEST(StudioChartsPresenterChecks, a_first_run_without_plot_directives_opens_an_empty_chart_and_keeps_the_selection_on_a_rerun) {
+    // arrange: a print with two signals and a netlist that declares no chart
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "presenter-empty-rerun";
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+    std::filesystem::create_directories(root, error);
+    const std::filesystem::path produced = root / "netlist.cir.csv";
+    {
+        std::ofstream file(produced);
+        file << "TIME,V(1),V(2)\n0,1,2\n1,2,3\n";
+    }
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    studio::ChartView view(&engine, &text);
+    studio::FourierResultsView results(&engine, &text);
+    studio::ChartsPresenter presenter(view, results, text);
+    studio::RunOutput output;
+    output.config = SimulationConfig::from_xyce_directives({".TRAN 0 10m 1m", ".PRINT TRAN FORMAT=CSV V(1) V(2)"});
+    output.netlist_path = root / "netlist.cir";
+    output.working_directory = root;
+    output.title = "netlist";
+    // act: show the first run
+    ASSERT_EQ(presenter.show_run_output(output, nullptr).outcome, studio::RunOutputOutcome::Primary);
+    // assert: the primary opens one empty chart
+    ASSERT_EQ(presenter.chart_count(), 1U);
+    const auto first = presenter.plot_selection(0);
+    ASSERT_TRUE(first.has_value());
+    EXPECT_TRUE(std::none_of(first->expressions.begin(), first->expressions.end(), [](const studio::PlotExpression& expression) { return expression.selected; }));
+    // act: choose a signal the way the plot dialog does
+    ASSERT_TRUE(presenter.apply_plot_selection(0, {"V(1)"}));
+    // act: replace the produced file with a second run's data
+    {
+        std::ofstream file(produced);
+        file << "TIME,V(1),V(2)\n0,10,20\n1,11,21\n";
+    }
+    // act: show the second run
+    ASSERT_EQ(presenter.show_run_output(output, nullptr).outcome, studio::RunOutputOutcome::Primary);
+    // assert: the chosen signal survives on the same single chart
+    ASSERT_EQ(presenter.chart_count(), 1U);
+    const auto second = presenter.plot_selection(0);
+    ASSERT_TRUE(second.has_value());
+    const auto chosen = std::find_if(second->expressions.begin(), second->expressions.end(), [](const studio::PlotExpression& expression) { return expression.name == "V(1)"; });
+    ASSERT_NE(chosen, second->expressions.end());
+    EXPECT_TRUE(chosen->selected);
+    const auto other = std::find_if(second->expressions.begin(), second->expressions.end(), [](const studio::PlotExpression& expression) { return expression.name == "V(2)"; });
+    ASSERT_NE(other, second->expressions.end());
+    EXPECT_FALSE(other->selected);
+    // release the scratch files
+    std::filesystem::remove_all(root, error);
+}
+
+TEST(StudioChartsPresenterChecks, an_added_empty_chart_survives_a_rerun_without_plot_directives) {
+    // arrange: a print with two signals and no chart directive
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "presenter-empty-chart-rerun";
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+    std::filesystem::create_directories(root, error);
+    {
+        std::ofstream file(root / "netlist.cir.csv");
+        file << "TIME,V(1),V(2)\n0,1,2\n1,2,3\n";
+    }
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    studio::ChartView view(&engine, &text);
+    studio::FourierResultsView results(&engine, &text);
+    studio::ChartsPresenter presenter(view, results, text);
+    studio::RunOutput output;
+    output.config = SimulationConfig::from_xyce_directives({".TRAN 0 10m 1m", ".PRINT TRAN FORMAT=CSV V(1) V(2)"});
+    output.netlist_path = root / "netlist.cir";
+    output.working_directory = root;
+    output.title = "netlist";
+    // act: show the first run and arrange two charts
+    ASSERT_EQ(presenter.show_run_output(output, nullptr).outcome, studio::RunOutputOutcome::Primary);
+    presenter.run_chart_command(studio::ChartCommand::AddChart, 0);
+    ASSERT_TRUE(presenter.apply_plot_selection(0, {"V(1)"}));
+    ASSERT_EQ(presenter.chart_count(), 2U);
+    // act: show the second run
+    ASSERT_EQ(presenter.show_run_output(output, nullptr).outcome, studio::RunOutputOutcome::Primary);
+    // assert: both the plotted chart and the empty one survived
+    ASSERT_EQ(presenter.chart_count(), 2U);
+    const auto plotted = presenter.plot_selection(0);
+    ASSERT_TRUE(plotted.has_value());
+    const auto chosen = std::find_if(plotted->expressions.begin(), plotted->expressions.end(), [](const studio::PlotExpression& expression) { return expression.name == "V(1)"; });
+    ASSERT_NE(chosen, plotted->expressions.end());
+    EXPECT_TRUE(chosen->selected);
+    const auto empty = presenter.plot_selection(1);
+    ASSERT_TRUE(empty.has_value());
+    EXPECT_TRUE(std::none_of(empty->expressions.begin(), empty->expressions.end(), [](const studio::PlotExpression& expression) { return expression.selected; }));
+    // release the scratch files
+    std::filesystem::remove_all(root, error);
+}
+
+TEST(StudioChartsPresenterChecks, user_edits_survive_a_rerun_with_unchanged_plot_directives) {
+    // arrange: a run whose netlist declares the first chart
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "presenter-kept-edits";
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+    std::filesystem::create_directories(root, error);
+    {
+        std::ofstream file(root / "netlist.cir.csv");
+        file << "TIME,V(1),V(2)\n0,1,2\n1,2,3\n";
+    }
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    studio::ChartView view(&engine, &text);
+    studio::FourierResultsView results(&engine, &text);
+    studio::ChartsPresenter presenter(view, results, text);
+    studio::RunOutput output;
+    output.config = SimulationConfig::from_xyce_directives({".TRAN 0 10m 1m", ".PRINT TRAN FORMAT=CSV V(1) V(2)"});
+    output.netlist_path = root / "netlist.cir";
+    output.working_directory = root;
+    output.title = "netlist";
+    output.suggested_plots = {{"V(1)"}};
+    // act: show the first run and add a chart the netlist did not declare
+    ASSERT_EQ(presenter.show_run_output(output, nullptr).outcome, studio::RunOutputOutcome::Primary);
+    presenter.run_chart_command(studio::ChartCommand::AddChart, 0);
+    ASSERT_TRUE(presenter.apply_plot_selection(1, {"V(2)"}));
+    ASSERT_EQ(presenter.chart_count(), 2U);
+    // act: show the second run over the unchanged directives
+    ASSERT_EQ(presenter.show_run_output(output, nullptr).outcome, studio::RunOutputOutcome::Primary);
+    // assert: the user's two charts are still there with their expressions
+    ASSERT_EQ(presenter.chart_count(), 2U);
+    const auto first = presenter.plot_selection(0);
+    ASSERT_TRUE(first.has_value());
+    const auto declared = std::find_if(first->expressions.begin(), first->expressions.end(), [](const studio::PlotExpression& expression) { return expression.name == "V(1)"; });
+    ASSERT_NE(declared, first->expressions.end());
+    EXPECT_TRUE(declared->selected);
+    const auto second = presenter.plot_selection(1);
+    ASSERT_TRUE(second.has_value());
+    const auto added = std::find_if(second->expressions.begin(), second->expressions.end(), [](const studio::PlotExpression& expression) { return expression.name == "V(2)"; });
+    ASSERT_NE(added, second->expressions.end());
+    EXPECT_TRUE(added->selected);
+    // release the scratch files
+    std::filesystem::remove_all(root, error);
+}
+
+TEST(StudioChartsPresenterChecks, edited_plot_directives_rebuild_the_charts_and_removing_them_keeps_the_user_charts) {
+    // arrange: a run whose netlist declares one chart
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "presenter-directive-changes";
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+    std::filesystem::create_directories(root, error);
+    {
+        std::ofstream file(root / "netlist.cir.csv");
+        file << "TIME,V(1),V(2)\n0,1,2\n1,2,3\n";
+    }
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    studio::ChartView view(&engine, &text);
+    studio::FourierResultsView results(&engine, &text);
+    studio::ChartsPresenter presenter(view, results, text);
+    studio::RunOutput output;
+    output.config = SimulationConfig::from_xyce_directives({".TRAN 0 10m 1m", ".PRINT TRAN FORMAT=CSV V(1) V(2)"});
+    output.netlist_path = root / "netlist.cir";
+    output.working_directory = root;
+    output.title = "netlist";
+    output.suggested_plots = {{"V(1)"}};
+    // act: show the first run and add a chart the netlist did not declare
+    ASSERT_EQ(presenter.show_run_output(output, nullptr).outcome, studio::RunOutputOutcome::Primary);
+    presenter.run_chart_command(studio::ChartCommand::AddChart, 0);
+    ASSERT_TRUE(presenter.apply_plot_selection(1, {"V(2)"}));
+    ASSERT_EQ(presenter.chart_count(), 2U);
+    // act: rerun after editing the directive to name another signal
+    output.suggested_plots = {{"V(2)"}};
+    ASSERT_EQ(presenter.show_run_output(output, nullptr).outcome, studio::RunOutputOutcome::Primary);
+    // assert: the edited directive replaces the user's chart stack
+    ASSERT_EQ(presenter.chart_count(), 1U);
+    const auto rebuilt = presenter.plot_selection(0);
+    ASSERT_TRUE(rebuilt.has_value());
+    const auto declared = std::find_if(rebuilt->expressions.begin(), rebuilt->expressions.end(), [](const studio::PlotExpression& expression) { return expression.name == "V(2)"; });
+    ASSERT_NE(declared, rebuilt->expressions.end());
+    EXPECT_TRUE(declared->selected);
+    // act: rerun after removing every directive
+    output.suggested_plots = {};
+    ASSERT_EQ(presenter.show_run_output(output, nullptr).outcome, studio::RunOutputOutcome::Primary);
+    // assert: the chart stays with the signal the user last saw
+    ASSERT_EQ(presenter.chart_count(), 1U);
+    const auto kept = presenter.plot_selection(0);
+    ASSERT_TRUE(kept.has_value());
+    const auto survivor = std::find_if(kept->expressions.begin(), kept->expressions.end(), [](const studio::PlotExpression& expression) { return expression.name == "V(2)"; });
+    ASSERT_NE(survivor, kept->expressions.end());
+    EXPECT_TRUE(survivor->selected);
+    // release the scratch files
+    std::filesystem::remove_all(root, error);
+}
+
+TEST(StudioChartsPresenterChecks, a_rerun_dropping_one_plotted_signal_keeps_the_other_charts) {
+    // arrange: a print whose first run carries two signals
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "presenter-dropped-signal";
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+    std::filesystem::create_directories(root, error);
+    const std::filesystem::path produced = root / "netlist.cir.csv";
+    {
+        std::ofstream file(produced);
+        file << "TIME,V(1),V(2)\n0,1,2\n1,2,3\n";
+    }
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    studio::ChartView view(&engine, &text);
+    studio::FourierResultsView results(&engine, &text);
+    studio::ChartsPresenter presenter(view, results, text);
+    studio::RunOutput output;
+    output.config = SimulationConfig::from_xyce_directives({".TRAN 0 10m 1m", ".PRINT TRAN FORMAT=CSV V(1) V(2)"});
+    output.netlist_path = root / "netlist.cir";
+    output.working_directory = root;
+    output.title = "netlist";
+    // act: plot one signal on each of two charts
+    ASSERT_EQ(presenter.show_run_output(output, nullptr).outcome, studio::RunOutputOutcome::Primary);
+    presenter.run_chart_command(studio::ChartCommand::AddChart, 0);
+    ASSERT_TRUE(presenter.apply_plot_selection(0, {"V(1)"}));
+    ASSERT_TRUE(presenter.apply_plot_selection(1, {"V(2)"}));
+    ASSERT_EQ(presenter.chart_count(), 2U);
+    // act: rerun with only the first signal in the output
+    {
+        std::ofstream file(produced);
+        file << "TIME,V(1)\n0,10\n1,11\n";
+    }
+    ASSERT_EQ(presenter.show_run_output(output, nullptr).outcome, studio::RunOutputOutcome::Primary);
+    // assert: both charts survive, and only the unavailable trace disappears
+    ASSERT_EQ(presenter.chart_count(), 2U);
+    const auto first = presenter.plot_selection(0);
+    ASSERT_TRUE(first.has_value());
+    const auto kept = std::find_if(first->expressions.begin(), first->expressions.end(), [](const studio::PlotExpression& expression) { return expression.name == "V(1)"; });
+    ASSERT_NE(kept, first->expressions.end());
+    EXPECT_TRUE(kept->selected);
+    const auto second = presenter.plot_selection(1);
+    ASSERT_TRUE(second.has_value());
+    EXPECT_TRUE(std::none_of(second->expressions.begin(), second->expressions.end(), [](const studio::PlotExpression& expression) { return expression.selected; }));
+    // release the scratch files
+    std::filesystem::remove_all(root, error);
+}
+
+TEST(StudioChartsPresenterChecks, a_plot_directive_naming_a_missing_signal_builds_an_empty_chart) {
+    // arrange: a print that carries one signal while the directive names another
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "presenter-missing-directive";
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+    std::filesystem::create_directories(root, error);
+    {
+        std::ofstream file(root / "netlist.cir.csv");
+        file << "TIME,V(1)\n0,1\n1,2\n";
+    }
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    studio::ChartView view(&engine, &text);
+    studio::FourierResultsView results(&engine, &text);
+    studio::ChartsPresenter presenter(view, results, text);
+    studio::RunOutput output;
+    output.config = SimulationConfig::from_xyce_directives({".TRAN 0 10m 1m", ".PRINT TRAN FORMAT=CSV V(1)"});
+    output.netlist_path = root / "netlist.cir";
+    output.working_directory = root;
+    output.title = "netlist";
+    output.suggested_plots = {{"V(2)"}};
+    // act: show the produced dataset
+    ASSERT_EQ(presenter.show_run_output(output, nullptr).outcome, studio::RunOutputOutcome::Primary);
+    // assert: the declared chart exists but has no resolved series
+    ASSERT_EQ(presenter.chart_count(), 1U);
+    const auto selection = presenter.plot_selection(0);
+    ASSERT_TRUE(selection.has_value());
+    EXPECT_TRUE(std::none_of(selection->expressions.begin(), selection->expressions.end(), [](const studio::PlotExpression& expression) { return expression.selected; }));
     // release the scratch files
     std::filesystem::remove_all(root, error);
 }

@@ -646,39 +646,36 @@ void studio::ChartsPresenter::adopt_primary(std::shared_ptr<XyceOutputFile> file
     DatasetState& state = **existing;
     // a changed chart kind cannot reuse the previous engines
     const bool kind_changed = state.kind != kind;
-    // a changed .PLOT group set rebuilds the charts the netlist declares
-    const bool plots_changed = state.plot_groups != file->suggested_plots();
+    // new .PLOT directives are the source of truth, while removing them keeps the user's charts
+    const std::vector<std::vector<std::string>>& new_plots = file->suggested_plots();
+    // a non-empty directive set different from the one the charts were built from rebuilds them
+    const bool plots_changed = !new_plots.empty() && new_plots != state.plot_groups;
+    // a Fourier output replaces the charts with its results table
+    const bool fourier = file->plot_type() == PlotType::FOURIER;
+    // a primary without a chart needs a fresh build, since no engine can be repointed
+    const bool no_charts = state.controller->chart_count() == 0;
+    // keep the user's charts unless a fresh build is required
+    const bool rebuild = kind_changed || plots_changed || no_charts || fourier;
     // repoint the engines while the previous file still owns the expressions they name
     state.controller->update_dataset(file->expression_manager(), file->step_information(), file->abscissa_scale());
     // remember the chart kind the new file needs
     state.kind = kind;
-    // a chart without a resolved expression cannot describe the new file
-    bool all_resolved = state.controller->chart_count() > 0;
-    // check every engine for a resolved series, which zoom windows do not filter
-    for (std::size_t index = 0; index < state.controller->chart_count(); ++index)
-        all_resolved = all_resolved && state.controller->chart(index) != nullptr && !state.controller->chart(index)->series().empty();
     // replace the file only after the engines no longer reference the previous one
     state.file = std::move(file);
     // remember the chart groups the new file carries
     state.plot_groups = state.file->suggested_plots();
     // a Fourier analysis output is presented as its results table
-    state.fourier = state.file->plot_type() == PlotType::FOURIER;
+    state.fourier = fourier;
     // the table lists the blocks the file carries
-    state.fourier_tables = state.fourier ? fourier::build_tables(*state.file) : std::vector<fourier::SignalTable>{};
+    state.fourier_tables = fourier ? fourier::build_tables(*state.file) : std::vector<fourier::SignalTable>{};
     // the revision tells the table the content changed
     state.fourier_revision++;
-    // a Fourier analysis output keeps no chart the previous primary carried
-    if (state.fourier) {
-        // drop the previous engines
+    // a rebuild drops the previous engines before the new ones are built
+    if (rebuild)
         state.controller->clear_charts();
-    }
-    // rebuild only when the preserved charts cannot describe the new file
-    else if (kind_changed || plots_changed || !all_resolved) {
-        // drop the previous engines
-        state.controller->clear_charts();
-        // build the charts the new file suggests
+    // build the charts the new file describes when the previous ones cannot be kept
+    if (rebuild && !fourier)
         build_charts(*state.controller, *state.file, kind);
-    }
     // keep the tab label stable across a rerun of the same netlist
     if (!title.empty())
         state.title = unique_title(title, &state);
@@ -811,34 +808,8 @@ void studio::ChartsPresenter::build_charts(ChartsController& controller, XyceOut
         // the suggested charts are complete
         return;
     }
-    // no suggestion means one chart over the first few plottable expressions
-    ChartEngine* chart = controller.add_chart(kind);
-    // a refused chart leaves the panel empty
-    if (chart == nullptr)
-        return;
-    // the expressions the default chart plots
-    std::set<AnyExpression*> expressions;
-    // scan the dataset expressions in their stored order
-    for (const std::string& name : manager.expression_names()) {
-        // stop when the default chart carries enough series
-        if (expressions.size() >= 3)
-            break;
-        // the abscissa is not a plotted series
-        if (name == manager.abscissa().name())
-            continue;
-        // resolve the expression by name
-        AnyExpression* expression = manager.evaluate(name);
-        // an unresolved expression is skipped
-        if (expression == nullptr)
-            continue;
-        // a smith chart only plots complex reflection data
-        if (kind == ChartKind::SMITH && !std::holds_alternative<Expression<std::complex<double>>>(*expression))
-            continue;
-        // keep the expression for the default plot
-        expressions.insert(expression);
-    }
-    // plot the default expressions on the single chart
-    controller.plot_expressions(0, expressions);
+    // a dataset without suggestions opens one empty chart the user fills
+    controller.add_chart(kind);
 }
 
 void studio::ChartsPresenter::set_viewport(const float width, const float height) {

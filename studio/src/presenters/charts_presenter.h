@@ -229,7 +229,7 @@ namespace studio
         // publish the transient zoom selection to the view
         void publish_zoom_selection();
 
-        // build the charts the dataset suggests, or one chart over its first expressions
+        // build the charts the dataset suggests, or one empty chart the user fills
         void build_charts(ChartsController& controller, XyceOutputFile& file, ChartKind kind);
 
         // publish the Fourier blocks the dataset carries to the results table

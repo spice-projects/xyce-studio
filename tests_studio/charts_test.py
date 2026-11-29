@@ -63,17 +63,7 @@ class ChartsPanelChecks(unittest.TestCase):
         # arrange: a fake Xyce that writes a csv analysis output beside its netlist
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "Xyce"
-            exe.write_text(
-                "#!/bin/sh\n"
-                "DIR=$(dirname \"$1\")\n"
-                "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n"
-                "TIME,V(1)\n"
-                "0,0\n"
-                "1,1\n"
-                "2,2\n"
-                "EOF\n"
-                "echo 'Simulation completed.'\n"
-            )
+            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1)\n" "0,0\n" "1,1\n" "2,2\n" "EOF\n" "echo 'Simulation completed.'\n")
             os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(1)\n.END\n")
@@ -91,17 +81,7 @@ class ChartsPanelChecks(unittest.TestCase):
         # arrange: a fake Xyce whose table carries the two declared quantities
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "Xyce"
-            exe.write_text(
-                "#!/bin/sh\n"
-                "DIR=$(dirname \"$1\")\n"
-                "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n"
-                "TIME,V(1),I(L1)\n"
-                "0,0,0\n"
-                "1,1,2\n"
-                "2,2,4\n"
-                "EOF\n"
-                "echo 'Simulation completed.'\n"
-            )
+            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1),I(L1)\n" "0,0,0\n" "1,1,2\n" "2,2,4\n" "EOF\n" "echo 'Simulation completed.'\n")
             os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(*) I(*)\n.PLOT V(1)\n.PLOT I(L1)\n.END\n")
@@ -174,9 +154,12 @@ class ChartsPanelChecks(unittest.TestCase):
             chart.wait_for_exists()
             chart.click("chart-0-add-remove-plots")
             app.get_by_id("add_plot_filter").wait_for_exists()
-            # assert: the grid carries the two plotted expressions as selected chips
+            # assert: the grid offers the two signals the file carries
             expect(app.get_by_id("add_plot_card_0")).to_have_name("V(1)")
             expect(app.get_by_id("add_plot_card_1")).to_have_name("V(2)")
+            # act: plot both signals, since a dataset without .PLOT opens an empty chart
+            app.get_by_id("add_plot_card_0").click("toggle")
+            app.get_by_id("add_plot_card_1").click("toggle")
             # act: filter the grid down to one expression
             app.get_by_id("add_plot_filter").fill("V(1)")
             # assert: the other chip leaves the grid
@@ -214,7 +197,7 @@ class ChartsPanelChecks(unittest.TestCase):
             app.get_by_id("add_plot_filter").wait_for_gone()
 
     def test_a_refused_custom_expression_keeps_the_dialog_open(self) -> None:
-        # arrange: one dataset whose chart plots two expressions
+        # arrange: one dataset whose chart offers two expressions
         dataset = Path(__file__).resolve().parent / "fixtures" / "tran-simple-01.csv"
         with TestSession(launch(args=["--dataset", str(dataset)]), self.id()) as app:
             chart = app.get_by_id("charts_view")
@@ -344,17 +327,7 @@ class ChartsPanelChecks(unittest.TestCase):
         # arrange: a fake Xyce that writes a csv analysis output beside its netlist
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "Xyce"
-            exe.write_text(
-                "#!/bin/sh\n"
-                "DIR=$(dirname \"$1\")\n"
-                "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n"
-                "TIME,V(1)\n"
-                "0,0\n"
-                "1,1\n"
-                "2,2\n"
-                "EOF\n"
-                "echo 'Simulation completed.'\n"
-            )
+            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1)\n" "0,0\n" "1,1\n" "2,2\n" "EOF\n" "echo 'Simulation completed.'\n")
             os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(1)\n.END\n")
@@ -394,7 +367,7 @@ class ChartsPanelChecks(unittest.TestCase):
             expect(chart).to_have_name("1 line chart")
 
     def test_the_fft_dialog_appends_a_frequency_dataset(self) -> None:
-        # arrange: a transient dataset whose chart plots two real signals
+        # arrange: a transient dataset that offers two real signals
         dataset = Path(__file__).resolve().parent / "fixtures" / "tran-simple-01.csv"
         with TestSession(launch(args=["--dataset", str(dataset)]), self.id()) as app:
             chart = app.get_by_id("charts_view")
@@ -404,7 +377,10 @@ class ChartsPanelChecks(unittest.TestCase):
             app.get_by_id("fft_ok").wait_for_exists()
             expect(app.get_by_id("fft_card_0")).to_have_name("V(1)")
             expect(app.get_by_id("fft_card_1")).to_have_name("V(2)")
-            # act: accept the default transform
+            # act: choose both signals, since an empty chart starts with none selected
+            app.get_by_id("fft_card_0").click("toggle")
+            app.get_by_id("fft_card_1").click("toggle")
+            # act: accept the transform
             app.get_by_id("fft_ok").click()
             app.get_by_id("fft_ok").wait_for_gone()
             # assert: the transform opens as the active dataset tab
@@ -418,18 +394,7 @@ class ChartsPanelChecks(unittest.TestCase):
             self.skipTest("Xyce executable not found")
         with tempfile.TemporaryDirectory() as tmp:
             netlist = Path(tmp) / "kicad.cir"
-            netlist.write_text(
-                ".TITLE KiCad schematic\n"
-                "R1 /output GND 1k\n"
-                "V1 /output GND DC 0 SIN( 0 1 1k 0 0 0 ) AC 1\n"
-                "\n"
-                ".PREPROCESS REPLACEGROUND TRUE\n"
-                ".TRAN 10u 20m\n"
-                ".PRINT TRAN V(*) I(*)\n"
-                ".PLOT I(R1)\n"
-                "\n"
-                ".END\n"
-            )
+            netlist.write_text(".TITLE KiCad schematic\n" "R1 /output GND 1k\n" "V1 /output GND DC 0 SIN( 0 1 1k 0 0 0 ) AC 1\n" "\n" ".PREPROCESS REPLACEGROUND TRUE\n" ".TRAN 10u 20m\n" ".PRINT TRAN V(*) I(*)\n" ".PLOT I(R1)\n" "\n" ".END\n")
             with TestSession(launch(args=["--netlist", str(netlist), "--xyce", xyce]), self.id()) as app:
                 # step: run the netlist
                 app.get_by_id("main_run").click()
@@ -456,17 +421,7 @@ class ChartsPanelChecks(unittest.TestCase):
         # arrange: a fake Xyce, a print netlist and a user dataset already open
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "Xyce"
-            exe.write_text(
-                "#!/bin/sh\n"
-                "DIR=$(dirname \"$1\")\n"
-                "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n"
-                "TIME,V(1)\n"
-                "0,0\n"
-                "1,1\n"
-                "2,2\n"
-                "EOF\n"
-                "echo 'Simulation completed.'\n"
-            )
+            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1)\n" "0,0\n" "1,1\n" "2,2\n" "EOF\n" "echo 'Simulation completed.'\n")
             os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(1)\n.END\n")
@@ -483,17 +438,7 @@ class ChartsPanelChecks(unittest.TestCase):
         # arrange: a fake Xyce and a print netlist
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "Xyce"
-            exe.write_text(
-                "#!/bin/sh\n"
-                "DIR=$(dirname \"$1\")\n"
-                "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n"
-                "TIME,V(1)\n"
-                "0,0\n"
-                "1,1\n"
-                "2,2\n"
-                "EOF\n"
-                "echo 'Simulation completed.'\n"
-            )
+            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1)\n" "0,0\n" "1,1\n" "2,2\n" "EOF\n" "echo 'Simulation completed.'\n")
             os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(1)\n.END\n")
@@ -513,17 +458,7 @@ class ChartsPanelChecks(unittest.TestCase):
         # arrange: a fake Xyce, a print netlist with a FILE= destination and a workspace
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "Xyce"
-            exe.write_text(
-                "#!/bin/sh\n"
-                "DIR=$(dirname \"$1\")\n"
-                "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n"
-                "TIME,V(1)\n"
-                "0,0\n"
-                "1,1\n"
-                "2,2\n"
-                "EOF\n"
-                "echo 'Simulation completed.'\n"
-            )
+            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1)\n" "0,0\n" "1,1\n" "2,2\n" "EOF\n" "echo 'Simulation completed.'\n")
             os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV FILE=requested.csv V(1)\n.END\n")
@@ -542,16 +477,7 @@ class ChartsPanelChecks(unittest.TestCase):
         # arrange: a fake Xyce that writes an output but exits with an error
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "Xyce"
-            exe.write_text(
-                "#!/bin/sh\n"
-                "DIR=$(dirname \"$1\")\n"
-                "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n"
-                "TIME,V(1)\n"
-                "0,0\n"
-                "1,1\n"
-                "EOF\n"
-                "exit 2\n"
-            )
+            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1)\n" "0,0\n" "1,1\n" "EOF\n" "exit 2\n")
             os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(1)\n.END\n")
@@ -626,13 +552,16 @@ class ChartsPanelChecks(unittest.TestCase):
             expect(app.get_by_id("fourier_results_view")).not_().to_exist()
 
     def test_deselecting_a_chip_in_the_selected_view_keeps_the_dialog_alive(self) -> None:
-        # arrange: a dataset whose chart plots two expressions
+        # arrange: a dataset that offers two expressions
         dataset = Path(__file__).resolve().parent / "fixtures" / "tran-simple-01.csv"
         with TestSession(launch(args=["--dataset", str(dataset)]), self.id()) as app:
             chart = app.get_by_id("charts_view")
             chart.wait_for_exists()
             chart.click("chart-0-add-remove-plots")
             app.get_by_id("add_plot_filter").wait_for_exists()
+            # act: plot both signals, since a dataset without .PLOT opens an empty chart
+            app.get_by_id("add_plot_card_0").click("toggle")
+            app.get_by_id("add_plot_card_1").click("toggle")
             # step: show only the selected expressions
             app.get_by_id("add_plot_breadcrumb").click("selected-only")
             expect(app.get_by_id("add_plot_card_0")).to_have_name("V(1)")
@@ -654,10 +583,7 @@ class ChartsPanelChecks(unittest.TestCase):
             chart.wait_for_exists()
             chart.click("chart-0-calculate-fft")
             app.get_by_id("fft_ok").wait_for_exists()
-            # step: deselect both offered expressions
-            app.get_by_id("fft_card_0").click("toggle")
-            app.get_by_id("fft_card_1").click("toggle")
-            # step: ask for a transform without a signal
+            # step: ask for a transform without a signal, which an empty chart leaves unselected
             app.get_by_id("fft_ok").click()
             # assert: the dialog stays open and explains the refusal
             app.get_by_id("fft_ok").wait_for_exists()
