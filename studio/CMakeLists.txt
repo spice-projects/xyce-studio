@@ -108,9 +108,21 @@ endif()
 # the umbrella follows the dev runtime so single-pass linkers resolve the widget references it brings in
 target_link_libraries(xyce-studio-lib PUBLIC xyce::core albor)
 
+# the entry point is platform specific, so the suffix names the file the host compiles
+set(STUDIO_ENTRY_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
+if(WIN32)
+    set(STUDIO_ENTRY_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/main.win32.c++")
+endif()
+
 # the executable carries the entry point and links the library every other unit belongs to
-add_executable(xyce-studio "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
+add_executable(xyce-studio "${STUDIO_ENTRY_SOURCE}")
 target_link_libraries(xyce-studio PRIVATE xyce::studio)
+
+# windows runs the application as a native window process, so no console opens beside the shell
+if(WIN32)
+    set_target_properties(xyce-studio PROPERTIES WIN32_EXECUTABLE ON)
+    target_link_libraries(xyce-studio PRIVATE shell32)
+endif()
 
 # the dev runtime carries the automation host when ALBOR_AUTOMATION is on, which
 # is what makes the real application drivable by the UI scenarios.
