@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include "config/plugin_config.h"
+#include "core/util.h"
 #include "presenters/plugin_config_presenter.h"
 #include "views/plugin_config/plugin_config_dialog_view_def.h"
 
@@ -60,9 +61,8 @@ namespace
             std::filesystem::create_directories(config_root, ec);
 #if defined(_WIN32)
             // windows stores the per user configuration under APPDATA
-            const char* previous = std::getenv("APPDATA");
-            if (previous != nullptr) {
-                m_previous = previous;
+            if (auto previous = get_environment_variable("APPDATA")) {
+                m_previous = *previous;
                 m_had_previous = true;
             }
             _putenv_s("APPDATA", config_root.string().c_str());
