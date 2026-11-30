@@ -1,4 +1,3 @@
-#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -7,7 +6,6 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
-#include <vector>
 
 #if !defined(_WIN32)
 #include <unistd.h>

@@ -34,8 +34,7 @@
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release",
                 "VCPKG_MANIFEST_FEATURES": "albor-package",
-                "XYCE_BUILD_TESTS": "ON",
-                "XYCE_BUILD_STUDIO_TESTS": "OFF"
+                "XYCE_BUILD_TESTS": "ON"
             }
         },
         {
@@ -65,8 +64,7 @@
             "configurePreset": "debug",
             "targets": [
                 "xyce-studio",
-                "xyce-studio-tests",
-                "studio-tests"
+                "xyce-studio-tests"
             ],
             "configuration": "Debug",
             "inheritConfigureEnvironment": true
@@ -85,8 +83,7 @@
             "name": "coverage",
             "configurePreset": "coverage",
             "targets": [
-                "xyce-studio-tests",
-                "studio-tests"
+                "xyce-studio-tests"
             ],
             "configuration": "Debug",
             "inheritConfigureEnvironment": true
@@ -95,8 +92,7 @@
             "name": "asan",
             "configurePreset": "asan",
             "targets": [
-                "xyce-studio-tests",
-                "studio-tests"
+                "xyce-studio-tests"
             ],
             "configuration": "Debug",
             "inheritConfigureEnvironment": true

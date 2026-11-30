@@ -92,11 +92,7 @@ jobs:
 
       - name: unit tests
         if: matrix.enable
-        run: |
-          xvfb-run -a ./.build-${{ matrix.preset }}/tests/xyce-studio-tests
-          if [ "${{ matrix.preset }}" != "release" ]; then
-            xvfb-run -a ./.build-${{ matrix.preset }}/studio-tests/studio-tests
-          fi
+        run: xvfb-run -a ./.build-${{ matrix.preset }}/tests/xyce-studio-tests
 
       - name: link boundary (release)
         if: matrix.enable && matrix.preset == 'release'
@@ -119,16 +115,7 @@ jobs:
         if: matrix.enable && matrix.preset == 'coverage'
         run: |
           llvm-profdata-18 merge -sparse coverage-*.profraw -o coverage.profdata
-          objects=()
-          for path in ./.build-coverage/tests/xyce-studio-tests ./.build-coverage/studio-tests/studio-tests; do
-            if [ -f "$path" ]; then
-              if [ ${#objects[@]} -eq 0 ]; then
-                objects+=("$path")
-              else
-                objects+=("-object" "$path")
-              fi
-            fi
-          done
+          objects=(./.build-coverage/tests/xyce-studio-tests)
           llvm-cov-18 export --format=lcov -instr-profile=coverage.profdata -ignore-filename-regex='(^|/)tests/' "${objects[@]}" > coverage.lcov
           # the export carries absolute source paths, which the coverage api needs relative to the repository root
           python_bin=python3

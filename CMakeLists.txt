@@ -4,17 +4,13 @@ cmake_minimum_required(VERSION 3.28)
 set(XYCE_OSX_MINIMUM "13.3")
 
 # the application's own build states the floor in its cache, while a consumer that adds it as a subdirectory keeps its own
-if(APPLE AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "${XYCE_OSX_MINIMUM}" CACHE STRING "the oldest macOS the application runs on")
-endif()
-
-# the vcpkg install runs inside project(), so the floor reaches the triplet through the environment it reads
 if(APPLE AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-    if(CMAKE_OSX_DEPLOYMENT_TARGET)
-        set(ENV{MACOSX_DEPLOYMENT_TARGET} "${CMAKE_OSX_DEPLOYMENT_TARGET}")
-    else()
-        set(ENV{MACOSX_DEPLOYMENT_TARGET} "${XYCE_OSX_MINIMUM}")
+    # an unset floor adopts the application minimum, which the dependencies and the tested surface cover
+    if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(CMAKE_OSX_DEPLOYMENT_TARGET "${XYCE_OSX_MINIMUM}" CACHE STRING "the oldest macOS the application runs on" FORCE)
     endif()
+    # the vcpkg install runs inside project(), so the floor reaches the triplet through the environment it reads
+    set(ENV{MACOSX_DEPLOYMENT_TARGET} "${CMAKE_OSX_DEPLOYMENT_TARGET}")
 endif()
 
 # use the overlay triplets in .triplets on all platforms
@@ -27,18 +23,23 @@ if(NOT DEFINED VCPKG_OVERLAY_PORTS)
     set(VCPKG_OVERLAY_PORTS "${CMAKE_CURRENT_SOURCE_DIR}/.ports" CACHE STRING "vcpkg overlay ports")
 endif()
 
+# a local albor checkout enables the dev runtime and the embedded automation host; an empty value consumes the package
+set(ALBOR_LOCAL_SOURCE_DIR "" CACHE PATH "local albor checkout used for development")
+
 # ccache cannot reliably spawn msvc through the quoted compiler path some windows runners expose, so the launcher stays posix-only
 if(WIN32)
     set(CMAKE_C_COMPILER_LAUNCHER "")
     set(CMAKE_CXX_COMPILER_LAUNCHER "")
 endif()
 
+project(xyce-studio LANGUAGES CXX)
+
 if(APPLE)
-    # enable objective-c++ language for .mm files
-    project(xyce-studio LANGUAGES CXX OBJCXX)
-else()
-    # on windows and linux, objective-c++ is not supported, so only enable c++ language
-    project(xyce-studio LANGUAGES CXX)
+    # the .mm platform code belongs to the same tree, so objective-c++ shares the c++20 standard
+    enable_language(OBJCXX)
+    set(CMAKE_OBJCXX_STANDARD 20)
+    set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+    set(CMAKE_OBJCXX_EXTENSIONS OFF)
 endif()
 
 # a consumer inherits the targets rather than the cache, so the floor is applied to them after the project
@@ -79,9 +80,6 @@ else()
     endif()
 endif()
 
-# generate compile_commands.json for clangd
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-
 # verify that we are actually using MSVC on Windows
 if(WIN32 AND NOT MSVC)
     message(FATAL_ERROR "On Windows this project requires MSVC (cl.exe). "
@@ -93,22 +91,8 @@ if(WIN32 AND NOT MSVC)
                         "  4. Set the CMAKE_GENERATOR_TOOLSET cache variable to 'host=x64'")
 endif()
 
-if(APPLE)
-    # objective c++ shares the c++20 standard, because the .mm files are platform code of the same tree
-    set(CMAKE_OBJCXX_STANDARD 20)
-    set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
-    set(CMAKE_OBJCXX_EXTENSIONS OFF)
-endif()
-
 # a top-level build is the developer's tree, while a consumer that adds this tree builds the application only
-if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-    set(XYCE_DEV_BUILD ON)
-else()
-    set(XYCE_DEV_BUILD OFF)
-endif()
-
-option(XYCE_BUILD_TESTS "Build the shared domain unit tests" ${XYCE_DEV_BUILD})
-option(XYCE_BUILD_STUDIO_TESTS "Build the studio unit tests" ${XYCE_DEV_BUILD})
+option(XYCE_BUILD_TESTS "Build the unit tests" ${PROJECT_IS_TOP_LEVEL})
 
 find_package(spdlog CONFIG REQUIRED)
 find_package(nng CONFIG REQUIRED)
@@ -157,16 +141,12 @@ enable_testing()
 add_subdirectory(core)
 add_subdirectory(studio)
 
-if(XYCE_BUILD_STUDIO_TESTS)
-    add_subdirectory(studio-tests)
-endif()
-
 if(XYCE_BUILD_TESTS)
     add_subdirectory(tests)
 endif()
 
 # the shipping app must carry no dev-only automation host, so its absence is checked rather than assumed
-if(UNIX AND NOT ALBOR_AUTOMATION AND TARGET xyce-studio)
+if(UNIX AND NOT ALBOR_AUTOMATION)
     add_test(NAME link-boundary
              COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/build/check-link-boundary.sh" "$<TARGET_FILE:xyce-studio>")
 endif()

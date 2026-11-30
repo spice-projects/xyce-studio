@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# clang-format linter for the C++ sources under core/, studio/, studio-tests/ and tests/,
+# clang-format linter for the C++ sources under core/, studio/ and tests/,
 # plus albor/ once that checkout lives in the tree
 # exits non-zero when any file violates the project .clang-format
 # exits non-zero when .clang-format itself is not the pinned style file
@@ -52,7 +52,7 @@ if [ "$actual_digest" != "$CLANG_FORMAT_SHA256" ]; then
 fi
 
 # the source roots the formatter covers, joined by the albor checkout once the merge puts it in the tree
-SCOPE=(core studio studio-tests tests)
+SCOPE=(core studio tests)
 if [ -d albor ]; then
     SCOPE+=(albor)
 fi

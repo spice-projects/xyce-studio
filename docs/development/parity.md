@@ -343,6 +343,5 @@ one request per frame:
 
 ```bash
 caffeinate -dimsu .venv/bin/python -m unittest discover -s tests_studio -p "*_test.py"
-./.build-debug/studio-tests/studio-tests
 ./.build-debug/tests/xyce-studio-tests
 ```

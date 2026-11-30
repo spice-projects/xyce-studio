@@ -95,14 +95,11 @@ jobs:
         if: matrix.enable
         run: |
           if [ "${{ matrix.preset }}" = "coverage" ]; then
-            # msvc has no source-based coverage, so both suites run under the pdb-based collector
+            # msvc has no source-based coverage, so the single suite runs under the pdb-based collector
             root="$(cygpath -w "$GITHUB_WORKSPACE")"
             sources="--sources $root\\core --sources $root\\studio"
             cd "$GITHUB_WORKSPACE/.build-coverage/tests"
-            OpenCppCoverage $sources --export_type="binary:$root\\coverage-domain.cov" --working_dir . -- ./xyce-studio-tests.exe
-            cd "$GITHUB_WORKSPACE/.build-coverage/studio-tests"
-            OpenCppCoverage $sources --input_coverage="$root\\coverage-domain.cov" --export_type="cobertura:$root\\coverage.xml" --working_dir . -- ./studio-tests.exe
-            rm -f "$(cygpath -u "$root\\coverage-domain.cov")"
+            OpenCppCoverage $sources --export_type="cobertura:$root\\coverage.xml" --working_dir . -- ./xyce-studio-tests.exe
           else
             ./.build-release/tests/xyce-studio-tests.exe
           fi

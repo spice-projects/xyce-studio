@@ -148,7 +148,7 @@ with tempfile.TemporaryDirectory() as scratch:
 - An untitled editor (launched without `--netlist`) starts empty and clean;
   its save flow runs the native save panel, which automation cannot drive —
   that decision logic is covered by the presenter unit tests in
-  `studio-tests/main_window_presenter.test.cpp` instead.
+  `tests/presenters/main_window_presenter.test.cpp` instead.
 - The open panel is native too; scenarios reach the open dispatch through
   `--netlist`, which the presenter treats identically.
 - Semantic ids of the shell (from `studio/src/views/main_window/main_window.ui`):

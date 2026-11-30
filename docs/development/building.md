@@ -21,8 +21,8 @@ cmake --build --preset debug
 Four presets remain in `CMakePresets.json`:
 
 - `debug` — local development against the sibling `../albor` checkout via
-  `ALBOR_LOCAL_SOURCE_DIR`; Debug build of the app plus both test suites
-  (`xyce-studio-tests` and `studio-tests`), with the automation host embedded.
+  `ALBOR_LOCAL_SOURCE_DIR`; Debug build of the app plus the single unit test
+  suite (`xyce-studio-tests`), with the automation host embedded.
   Binary: `.build-debug/xyce-studio`.
 - `release` — clean-checkout release build using the vendored Albor port via
   `VCPKG_MANIFEST_FEATURES=albor-package`; Release build of the app with no tests
