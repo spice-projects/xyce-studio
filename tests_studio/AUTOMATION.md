@@ -71,6 +71,27 @@ Launch variants (from `albor_automation.albor_application.launch`):
   default is `artifacts/`).
 - Set `ALBOR_AUTOMATION_DEBUG=1` to mirror the debug protocol log to stderr.
 
+### Fake simulator
+
+Scenarios that need a run launch the portable `fake-xyce` helper the debug
+preset builds beside the test binary (`.build-debug/tests/fake-xyce[.exe]`).
+`tests_studio/run.py` publishes it as `ALBOR_FAKE_XYCE`; a scenario passes that
+path to `--xyce` and names the behavior through the child environment:
+
+| Variable | Meaning |
+| --- | --- |
+| `XYCE_FAKE_STDOUT` | lines reported before the table, separated by `\|` |
+| `XYCE_FAKE_STDOUT_AFTER` | lines reported after the delay |
+| `XYCE_FAKE_ECHO_NETLIST` | report the netlist the application handed the simulator |
+| `XYCE_FAKE_CSV` | table written beside the netlist as `netlist.cir.csv` |
+| `XYCE_FAKE_CSV_WHEN_CONTAINS` / `XYCE_FAKE_CSV_WHEN_MATCH` | table chosen when the netlist contains the text |
+| `XYCE_FAKE_OUTPUT_PATH` / `XYCE_FAKE_OUTPUT_TEXT` | extra output file, such as a touchstone |
+| `XYCE_FAKE_SLEEP_MS` | keep the run live for the given delay |
+| `XYCE_FAKE_EXIT_CODE` | outcome the run reports |
+
+The helper replaces the per-test shell scripts, so the scenarios run on Windows
+as well as macOS and Linux.
+
 ### Locators
 
 Locators are lazy: creating one does not touch the application; every action
@@ -598,6 +619,8 @@ with TestSession(launch(args=["--dataset", str(dataset)]), self.id()) as app:
 - Never cache element handles across steps; resolve, act, then resolve again.
 - The harness owns its own unit tests under `tests/automation` in the Albor
   checkout; this repository does not duplicate them.
+- A scenario that needs a run uses `os.environ["ALBOR_FAKE_XYCE"]` and the
+  `XYCE_FAKE_*` variables; never write a platform-specific shell script.
 - Tests must not perform any real network I/O; the local socket or named pipe
   against the embedded automation host is the only allowed endpoint.
 

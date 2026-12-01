@@ -22,6 +22,9 @@ _HARNESS_ENVIRONMENT_VARIABLE = "ALBOR_HARNESS_DIR"
 # the variable that redirects the failure artifacts
 _ARTIFACTS_ENVIRONMENT_VARIABLE = "ALBOR_TEST_ARTIFACTS"
 
+# the variable that names the portable fake simulator the scenarios launch
+_FAKE_SIMULATOR_ENVIRONMENT_VARIABLE = "ALBOR_FAKE_XYCE"
+
 
 def parse_arguments() -> tuple[argparse.Namespace, list[str]]:
     # build the command line surface of the runner
@@ -65,6 +68,16 @@ def resolve_application(explicit: str | None) -> Path:
     return path
 
 
+def resolve_fake_simulator(application: Path) -> Path:
+    # the build places the helper beside the test binaries of the same tree
+    candidate = application.parent / "tests" / ("fake-xyce.exe" if os.name == "nt" else "fake-xyce")
+    # a tree without the helper cannot run the scenarios that need a simulator
+    if not candidate.is_file():
+        raise SystemExit(f"error: the fake simulator is missing beside the application: {candidate}")
+    # the scenarios launch exactly this path
+    return candidate
+
+
 def main() -> int:
     # read the command line before any path is resolved
     arguments, extras = parse_arguments()
@@ -76,7 +89,10 @@ def main() -> int:
     # the harness comes first, so a stale checkout cannot shadow it
     sys.path.insert(0, str(resolve_harness(arguments.harness)))
     # the application is published through the variable launch reads
-    os.environ[_APPLICATION_ENVIRONMENT_VARIABLE] = str(resolve_application(arguments.app))
+    application = resolve_application(arguments.app)
+    os.environ[_APPLICATION_ENVIRONMENT_VARIABLE] = str(application)
+    # the scenarios that need a simulator read the helper the build placed beside the tests
+    os.environ[_FAKE_SIMULATOR_ENVIRONMENT_VARIABLE] = str(resolve_fake_simulator(application))
     # an explicit artifacts root spools a failed session where the caller asked
     if arguments.artifacts:
         os.environ[_ARTIFACTS_ENVIRONMENT_VARIABLE] = str(Path(arguments.artifacts).expanduser().resolve())

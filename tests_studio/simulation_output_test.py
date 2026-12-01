@@ -12,19 +12,10 @@ class SimulationOutputChecks(unittest.TestCase):
     def test_run_shows_the_output_log_and_close_hides_the_panel(self) -> None:
         # arrange: a fake Xyce executable the configuration points at, which prints the banner, a reported warning and the completion lines
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text(
-                "#!/bin/sh\n"
-                "echo '*** Running Xyce simulation ***'\n"
-                "echo 'Netlist warning: parallel device count mismatch'\n"
-                "echo '***** Percent complete: 100'\n"
-                "echo 'Simulation completed.'\n"
-            )
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("* run\n.tran 1m 10m\n.END\n")
             # arrange: launch the application in a session scoped to this test
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_STDOUT": "*** Running Xyce simulation ***|Netlist warning: parallel device count mismatch|***** Percent complete: 100|Simulation completed."}), self.id()) as app:
                 # assert: the panel is absent before the first run
                 expect(app.get_by_id("output_log")).not_().to_exist()
                 # step 1: start the run from the toolbar
@@ -50,13 +41,10 @@ class SimulationOutputChecks(unittest.TestCase):
     def test_the_running_action_becomes_stop_and_cancel_reports_the_outcome(self) -> None:
         # arrange: a fake Xyce executable that keeps running until it is stopped
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\nexec sleep 30\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("* run\n.tran 1m 10m\n.END\n")
             # arrange: launch the application in a session scoped to this test
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_SLEEP_MS": "30000"}), self.id()) as app:
                 # step 1: start the run
                 app.get_by_id("main_run").click()
                 # assert: the action reads Stop while the simulation lives
@@ -70,19 +58,10 @@ class SimulationOutputChecks(unittest.TestCase):
     def test_status_reports_the_run_progress_while_it_is_live(self) -> None:
         # arrange: a fake Xyce executable that reports progress and then keeps running, so the live state can be observed before the run ends
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text(
-                "#!/bin/sh\n"
-                "echo '***** Percent complete: 40 %'\n"
-                "echo '***** Estimated time to completion: 12 sec.'\n"
-                "echo 'Netlist warning: parallel device count mismatch'\n"
-                "exec sleep 30\n"
-            )
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("* run\n.tran 1m 10m\n.END\n")
             # arrange: launch the application in a session scoped to this test
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_STDOUT": "***** Percent complete: 40 %|***** Estimated time to completion: 12 sec.|Netlist warning: parallel device count mismatch", "XYCE_FAKE_SLEEP_MS": "30000"}), self.id()) as app:
                 # assert: the output action has nothing to reveal before the first run
                 expect(app.get_by_id("main_output")).to_have_state("disabled")
                 # step 1: start the run from the toolbar
@@ -105,17 +84,10 @@ class SimulationOutputChecks(unittest.TestCase):
     def test_status_reports_an_indeterminate_bar_without_a_percentage(self) -> None:
         # arrange: a fake Xyce executable whose analysis reports no completion percentage, which AC, DC sweep, HB and operating-point runs do
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text(
-                "#!/bin/sh\n"
-                "echo '***** Beginning DC Analysis'\n"
-                "exec sleep 30\n"
-            )
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("* run\n.tran 1m 10m\n.END\n")
             # arrange: launch the application in a session scoped to this test
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_STDOUT": "***** Beginning DC Analysis", "XYCE_FAKE_SLEEP_MS": "30000"}), self.id()) as app:
                 # step 1: start the run from the toolbar
                 app.get_by_id("main_run").click()
                 # assert: the bar sweeps because the run reports no fraction
@@ -132,17 +104,10 @@ class SimulationOutputChecks(unittest.TestCase):
     def test_sim_output_action_reopens_the_closed_panel(self) -> None:
         # arrange: a fake Xyce executable that finishes a complete log quickly
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text(
-                "#!/bin/sh\n"
-                "echo '*** Running Xyce simulation ***'\n"
-                "echo 'Simulation completed.'\n"
-            )
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("* run\n.tran 1m 10m\n.END\n")
             # arrange: launch the application in a session scoped to this test
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_STDOUT": "*** Running Xyce simulation ***|Simulation completed."}), self.id()) as app:
                 # step 1: run to completion, which streams the whole log
                 app.get_by_id("main_run").click()
                 log = app.get_by_id("output_log")
@@ -174,18 +139,10 @@ class SimulationOutputChecks(unittest.TestCase):
     def test_a_quiet_live_run_keeps_the_panel_hidden_and_the_action_available(self) -> None:
         # arrange: a fake Xyce that reports progress and then keeps running without a diagnostic
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text(
-                "#!/bin/sh\n"
-                "echo '*** Running Xyce simulation ***'\n"
-                "echo '***** Percent complete: 40 %'\n"
-                "exec sleep 30\n"
-            )
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("* run\n.tran 1m 10m\n.END\n")
             # arrange: launch the application in a session scoped to this test
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_STDOUT": "*** Running Xyce simulation ***|***** Percent complete: 40 %", "XYCE_FAKE_SLEEP_MS": "30000"}), self.id()) as app:
                 # assert: the panel is absent and its action has nothing to offer before the run
                 expect(app.get_by_id("output_log")).not_().to_exist()
                 expect(app.get_by_id("main_output")).to_have_state("disabled")
@@ -214,17 +171,10 @@ class SimulationOutputChecks(unittest.TestCase):
     def test_a_warning_during_the_run_opens_the_output_panel(self) -> None:
         # arrange: a fake Xyce that reports a warning and then keeps running
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text(
-                "#!/bin/sh\n"
-                "echo 'Netlist warning: parallel device count mismatch'\n"
-                "exec sleep 30\n"
-            )
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("* run\n.tran 1m 10m\n.END\n")
             # arrange: launch the application in a session scoped to this test
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_STDOUT": "Netlist warning: parallel device count mismatch", "XYCE_FAKE_SLEEP_MS": "30000"}), self.id()) as app:
                 # step 1: start the run
                 app.get_by_id("main_run").click()
                 # assert: the warning opened the panel without a click and its log carries the line
@@ -244,24 +194,10 @@ class SimulationOutputChecks(unittest.TestCase):
     def test_a_successful_run_with_results_hides_the_output_panel(self) -> None:
         # arrange: a fake Xyce that reports a warning and writes the table the charts parse, so the run produces a dataset
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text(
-                "#!/bin/sh\n"
-                "echo 'Netlist warning: parallel device count mismatch'\n"
-                "DIR=$(dirname \"$1\")\n"
-                "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n"
-                "TIME,V(1)\n"
-                "0,0\n"
-                "1,1\n"
-                "EOF\n"
-                "sleep 3\n"
-                "echo 'Simulation completed.'\n"
-            )
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("* plot\nR1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(1)\n.END\n")
             # arrange: launch the application in a session scoped to this test
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_STDOUT": "Netlist warning: parallel device count mismatch", "XYCE_FAKE_CSV": "TIME,V(1)|0,0|1,1", "XYCE_FAKE_SLEEP_MS": "3000", "XYCE_FAKE_STDOUT_AFTER": "Simulation completed."}), self.id()) as app:
                 # step 1: start the run
                 app.get_by_id("main_run").click()
                 # assert: the warning surfaced the log during the run
@@ -278,13 +214,10 @@ class SimulationOutputChecks(unittest.TestCase):
     def test_closing_a_window_mid_run_keeps_the_application_alive(self) -> None:
         # arrange: a fake Xyce that sleeps, a netlist and a dataset to spawn a window from
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\nexec sleep 30\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("* run\n.tran 1m 10m\n.END\n")
             dataset = Path(__file__).resolve().parent / "fixtures" / "tran-simple-01.csv"
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist), "--dataset", str(dataset)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist), "--dataset", str(dataset)], env={"XYCE_FAKE_SLEEP_MS": "30000"}), self.id()) as app:
                 # step: start the run in the shell that owns the netlist
                 app.get_by_id("charts_view").wait_for_exists()
                 app.get_by_id("main_run").click()

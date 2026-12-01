@@ -6,7 +6,11 @@ import time
 import unittest
 from pathlib import Path
 
-from PIL import Image
+try:
+    from PIL import Image
+except ImportError:
+    # the screenshot comparison is optional, so the rest of the module still runs
+    Image = None
 
 from albor_automation import TestSession, expect, launch
 
@@ -62,13 +66,10 @@ class ChartsPanelChecks(unittest.TestCase):
     def test_a_successful_run_auto_opens_the_charts(self) -> None:
         # arrange: a fake Xyce that writes a csv analysis output beside its netlist
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1)\n" "0,0\n" "1,1\n" "2,2\n" "EOF\n" "echo 'Simulation completed.'\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(1)\n.END\n")
             # arrange: launch the application with the fake simulator
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_CSV": "TIME,V(1)|0,0|1,1|2,2", "XYCE_FAKE_STDOUT": "Simulation completed."}), self.id()) as app:
                 # step 1: run the simulation
                 app.get_by_id("main_run").click()
                 # assert: the produced csv opens as a chart tab
@@ -80,12 +81,9 @@ class ChartsPanelChecks(unittest.TestCase):
     def test_a_run_uses_the_plot_directives_for_its_charts(self) -> None:
         # arrange: a fake Xyce whose table carries the two declared quantities
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1),I(L1)\n" "0,0,0\n" "1,1,2\n" "2,2,4\n" "EOF\n" "echo 'Simulation completed.'\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(*) I(*)\n.PLOT V(1)\n.PLOT I(L1)\n.END\n")
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_CSV": "TIME,V(1),I(L1)|0,0,0|1,1,2|2,2,4", "XYCE_FAKE_STDOUT": "Simulation completed."}), self.id()) as app:
                 # act: run the simulation
                 app.get_by_id("main_run").click()
                 # assert: the two .PLOT groups build two charts
@@ -326,12 +324,9 @@ class ChartsPanelChecks(unittest.TestCase):
     def test_a_finished_run_selects_the_primary_tab(self) -> None:
         # arrange: a fake Xyce that writes a csv analysis output beside its netlist
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1)\n" "0,0\n" "1,1\n" "2,2\n" "EOF\n" "echo 'Simulation completed.'\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(1)\n.END\n")
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_CSV": "TIME,V(1)|0,0|1,1|2,2", "XYCE_FAKE_STDOUT": "Simulation completed."}), self.id()) as app:
                 # act: run the simulation
                 app.get_by_id("main_run").click()
                 # assert: the produced csv opens as the active document tab
@@ -344,6 +339,7 @@ class ChartsPanelChecks(unittest.TestCase):
                 app.get_by_id("document_tabs").click("select-tab-1")
                 app.get_by_id("charts_view").wait_for_exists()
 
+    @unittest.skipIf(Image is None, "Pillow is not installed")
     def test_a_click_in_the_chart_keeps_the_document_strip(self) -> None:
         # arrange: one dataset whose chart fills the body
         dataset = Path(__file__).resolve().parent / "fixtures" / "tran-simple-01.csv"
@@ -420,13 +416,10 @@ class ChartsPanelChecks(unittest.TestCase):
     def test_a_run_with_an_open_dataset_adds_a_primary_tab(self) -> None:
         # arrange: a fake Xyce, a print netlist and a user dataset already open
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1)\n" "0,0\n" "1,1\n" "2,2\n" "EOF\n" "echo 'Simulation completed.'\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(1)\n.END\n")
             dataset = Path(__file__).resolve().parent / "fixtures" / "tran-simple-01.csv"
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist), "--dataset", str(dataset)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist), "--dataset", str(dataset)], env={"XYCE_FAKE_CSV": "TIME,V(1)|0,0|1,1|2,2", "XYCE_FAKE_STDOUT": "Simulation completed."}), self.id()) as app:
                 # act: run the simulation over the open user dataset
                 app.get_by_id("main_run").click()
                 # assert: the run adds its primary tab beside the user dataset
@@ -437,12 +430,9 @@ class ChartsPanelChecks(unittest.TestCase):
     def test_a_second_run_keeps_one_primary_tab(self) -> None:
         # arrange: a fake Xyce and a print netlist
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1)\n" "0,0\n" "1,1\n" "2,2\n" "EOF\n" "echo 'Simulation completed.'\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(1)\n.END\n")
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_CSV": "TIME,V(1)|0,0|1,1|2,2", "XYCE_FAKE_STDOUT": "Simulation completed."}), self.id()) as app:
                 # step 1: run once
                 app.get_by_id("main_run").click()
                 chart = app.get_by_id("charts_view")
@@ -457,12 +447,9 @@ class ChartsPanelChecks(unittest.TestCase):
     def test_a_run_copies_the_requested_print_destination(self) -> None:
         # arrange: a fake Xyce, a print netlist with a FILE= destination and a workspace
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1)\n" "0,0\n" "1,1\n" "2,2\n" "EOF\n" "echo 'Simulation completed.'\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV FILE=requested.csv V(1)\n.END\n")
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_CSV": "TIME,V(1)|0,0|1,1|2,2", "XYCE_FAKE_STDOUT": "Simulation completed."}), self.id()) as app:
                 # act: run the simulation
                 app.get_by_id("main_run").click()
                 # assert: the run opens its chart and copies the produced file to the requested name
@@ -476,12 +463,9 @@ class ChartsPanelChecks(unittest.TestCase):
     def test_a_failed_run_does_not_open_the_charts(self) -> None:
         # arrange: a fake Xyce that writes an output but exits with an error
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1)\n" "0,0\n" "1,1\n" "EOF\n" "exit 2\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(1)\n.END\n")
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_CSV": "TIME,V(1)|0,0|1,1", "XYCE_FAKE_EXIT_CODE": "2"}), self.id()) as app:
                 # act: run the failing simulation
                 app.get_by_id("main_run").click()
                 # assert: the strip still lists only the netlist and the editor keeps the body

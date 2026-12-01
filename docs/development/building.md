@@ -67,9 +67,10 @@ The runner finds the sibling `../albor` checkout; pass `--harness` or set
 executable. A single scenario runs with
 `.venv/bin/python tests_studio/run.py tests_studio.<module>.<Class>.<test_name>`.
 
-The KiCad plugin mode scenario requires `pynng`
-(`pip install pynng`); it simulates the KiCad API server in-process. The chart
-scenarios use Pillow (`pip install pillow`) to compare captured frames.
+Scenarios that need a simulated run launch the portable `fake-xyce` helper,
+which the debug preset builds beside the test binary; the KiCad plugin mode
+scenario requires `pynng` (`pip install pynng`) and the chart scenarios use
+Pillow (`pip install pillow`) to compare captured frames.
 
 ## Build the KiCad plugin package
 

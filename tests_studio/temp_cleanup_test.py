@@ -1,3 +1,4 @@
+import os
 import shutil
 import tempfile
 import unittest
@@ -45,15 +46,12 @@ class TempOutputCleanupChecks(unittest.TestCase):
     def test_exit_while_a_run_is_in_flight_removes_its_directory(self) -> None:
         # arrange: a slow simulator and an isolated temporary directory
         with tempfile.TemporaryDirectory() as scratch:
-            exe = Path(scratch) / "Xyce"
-            exe.write_text("#!/bin/sh\nexec sleep 30\n")
-            shutil.os.chmod(exe, 0o755)
             netlist = Path(scratch) / "slow.cir"
             netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.END\n")
             temp_root = Path(scratch) / "tmp"
             temp_root.mkdir()
             # act: start the run and leave the application while it lives
-            with TestSession(launch(env={"TMPDIR": str(temp_root), "TEMP": str(temp_root), "TMP": str(temp_root)}, args=["--netlist", str(netlist), "--xyce", str(exe)]), self.id()) as app:
+            with TestSession(launch(env={"TMPDIR": str(temp_root), "TEMP": str(temp_root), "TMP": str(temp_root), "XYCE_FAKE_SLEEP_MS": "30000"}, args=["--netlist", str(netlist), "--xyce", os.environ["ALBOR_FAKE_XYCE"]]), self.id()) as app:
                 app.get_by_id("main_run").click()
                 expect(app.get_by_id("main_run")).to_have_name("Stop")
                 app.get_by_id("main_exit").click()

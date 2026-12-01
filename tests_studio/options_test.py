@@ -1,3 +1,4 @@
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,7 +14,7 @@ class OptionsDialogChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             netlist = Path(tmp) / "options.cir"
             netlist.write_text("R1 1 0 1k\nV1 1 0 5\n.TRAN 1m 10m\n.PRINT TRAN V(1)\n.PLOT TRAN V(1)\n.OPTIONS DEVICE GMIN=1e-12\n.END\n")
-            with TestSession(launch(args=["--xyce", "/bin/echo", "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", sys.executable, "--netlist", str(netlist)]), self.id()) as app:
                 # step: open the options editor from the toolbar
                 app.get_by_id("main_options").click()
                 field = app.get_by_id("options_row_DEVICE_GMIN")
@@ -40,7 +41,7 @@ class OptionsDialogChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             netlist = Path(tmp) / "options.cir"
             netlist.write_text("R1 1 0 1k\n.OPTIONS DEVICE GMIN=1e-12\n.END\n")
-            with TestSession(launch(args=["--xyce", "/bin/echo", "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", sys.executable, "--netlist", str(netlist)]), self.id()) as app:
                 # step: open the editor and change the value
                 app.get_by_id("main_options").click()
                 field = app.get_by_id("options_row_DEVICE_GMIN")
@@ -65,7 +66,7 @@ class OptionsDialogChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             netlist = Path(tmp) / "options.cir"
             netlist.write_text("R1 1 0 1k\n.OPTIONS DEVICE VOLTLIM\n.END\n")
-            with TestSession(launch(args=["--xyce", "/bin/echo", "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", sys.executable, "--netlist", str(netlist)]), self.id()) as app:
                 # step: open the editor and move the choice off the flag marker
                 app.get_by_id("main_options").click()
                 combo = app.get_by_id("options_row_DEVICE_VOLTLIM")

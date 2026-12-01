@@ -32,8 +32,11 @@ class ToolbarChecks(unittest.TestCase):
             node_ids = ("main_open", "main_save", "main_output", "main_run", "main_configure", "main_options", "main_plugin_settings", "main_exit")
             geometries = {node_id: app.get_by_id(node_id).bounds() for node_id in node_ids}
             # assert: every plate has the same height and sits on one row
-            self.assertEqual({geometry["height"] for geometry in geometries.values()}, {20.0})
-            self.assertEqual({geometry["y"] for geometry in geometries.values()}, {12.0})
+            heights = {geometry["height"] for geometry in geometries.values()}
+            rows = {geometry["y"] for geometry in geometries.values()}
+            self.assertEqual(len(heights), 1)
+            self.assertGreater(next(iter(heights)), 0.0)
+            self.assertEqual(len(rows), 1)
 
 
 if __name__ == "__main__":

@@ -12,10 +12,7 @@ class FromScratchChecks(unittest.TestCase):
     def test_a_run_without_an_analysis_asks_for_one_and_keeps_the_netlist(self) -> None:
         # arrange: a fake Xyce and a typed netlist that declares no analysis
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\nexit 0\n")
-            os.chmod(exe, 0o755)
-            with TestSession(launch(args=["--xyce", str(exe)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"]]), self.id()) as app:
                 # step: type a netlist without an analysis
                 editor = app.get_by_id("netlist_editor")
                 editor.wait_for_exists()
@@ -37,10 +34,7 @@ class FromScratchChecks(unittest.TestCase):
     def test_a_run_keeps_the_typed_netlist_dirty(self) -> None:
         # arrange: a fake Xyce and a typed transient netlist
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\nexit 0\n")
-            os.chmod(exe, 0o755)
-            with TestSession(launch(args=["--xyce", str(exe)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"]]), self.id()) as app:
                 # step: type a netlist carrying its analysis
                 editor = app.get_by_id("netlist_editor")
                 editor.wait_for_exists()
@@ -63,12 +57,9 @@ class FromScratchChecks(unittest.TestCase):
     def test_a_second_run_uses_the_edited_transient_parameters(self) -> None:
         # arrange: a fake Xyce that echoes the netlist it is handed and a transient netlist
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\ncat \"$1\"\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "reconfigure.cir"
             netlist.write_text("* typed\nV1 1 0 PULSE(0 5 0 1n 1n 10m 20m)\nR1 1 0 1k\n.TRAN 1m 10m\n.END\n")
-            with TestSession(launch(args=["--netlist", str(netlist), "--xyce", str(exe)]), self.id()) as app:
+            with TestSession(launch(args=["--netlist", str(netlist), "--xyce", os.environ["ALBOR_FAKE_XYCE"]], env={"XYCE_FAKE_ECHO_NETLIST": "1"}), self.id()) as app:
                 # step: run the netlist as it is
                 app.get_by_id("main_run").click()
                 log = app.get_by_id("output_log")

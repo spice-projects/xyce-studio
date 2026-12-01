@@ -12,12 +12,9 @@ class MeasureDirectiveChecks(unittest.TestCase):
     def test_op_and_tran_netlist_preserves_measure_on_run(self) -> None:
         # arrange: a netlist with both .OP and .TRAN plus a TRAN measure
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\ncat \"$1\"\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "op-tran-meas.cir"
             netlist.write_text("* OP + TRAN measure\nV1 1 0 1\nR1 1 0 1k\n.OP\n.TRAN 1u 1m\n.MEASURE TRAN vmax MAX V(1)\n.END\n")
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_ECHO_NETLIST": "1"}), self.id()) as app:
                 # step: open and accept the simulation parameters dialog
                 app.get_by_id("main_configure").click()
                 app.get_by_id("simulation_parameters_ok").wait_for_exists()
@@ -33,12 +30,9 @@ class MeasureDirectiveChecks(unittest.TestCase):
     def test_ac_and_tran_netlist_preserves_measure_on_run(self) -> None:
         # arrange: a netlist with both .AC and .TRAN plus a TRAN measure
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\ncat \"$1\"\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "ac-tran-meas.cir"
             netlist.write_text("* AC + TRAN measure\nV1 1 0 AC 1\nR1 1 0 1k\n.AC DEC 10 1 1e6\n.TRAN 1u 1m\n.MEASURE TRAN vmax MAX V(1)\n.END\n")
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_ECHO_NETLIST": "1"}), self.id()) as app:
                 # step: open and accept the simulation parameters dialog
                 app.get_by_id("main_configure").click()
                 app.get_by_id("simulation_parameters_ok").wait_for_exists()
@@ -54,12 +48,9 @@ class MeasureDirectiveChecks(unittest.TestCase):
     def test_noise_netlist_preserves_measure_on_run(self) -> None:
         # arrange: a NOISE netlist with a NOISE measure
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\ncat \"$1\"\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "noise-meas.cir"
             netlist.write_text("* NOISE measure\nV1 1 0 AC 1\nR1 1 0 1k\n.NOISE V(1) V1 DEC 10 1 1e6\n.MEASURE NOISE nmax MAX ONOISE\n.END\n")
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_ECHO_NETLIST": "1"}), self.id()) as app:
                 # step: open and accept the simulation parameters dialog
                 app.get_by_id("main_configure").click()
                 app.get_by_id("simulation_parameters_ok").wait_for_exists()
@@ -75,12 +66,9 @@ class MeasureDirectiveChecks(unittest.TestCase):
     def test_analysisless_netlist_preserves_measure_when_configured_for_run(self) -> None:
         # arrange: a netlist with no analysis and a TRAN measure
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\ncat \"$1\"\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "no-analysis-meas.cir"
             netlist.write_text("* No analysis measure\nV1 1 0 1\nR1 1 0 1k\n.MEASURE TRAN vmax MAX V(1)\n.END\n")
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_ECHO_NETLIST": "1"}), self.id()) as app:
                 # step: run opens the simulation parameters dialog
                 app.get_by_id("main_run").click()
                 tran_tab = app.get_by_id("simulation_tab_transient")
@@ -126,12 +114,9 @@ class MeasureDirectiveChecks(unittest.TestCase):
     def test_fft_measure_survives_run(self) -> None:
         # arrange: a transient netlist with an FFT measure
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\ncat \"$1\"\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "fft-run.cir"
             netlist.write_text("* FFT measure run\nV1 1 0 1\nR1 1 0 1k\n.TRAN 1u 1m\n.MEASURE FFT e ENOB V(1)\n.END\n")
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_ECHO_NETLIST": "1"}), self.id()) as app:
                 # act: run the simulation
                 app.get_by_id("main_run").click()
                 # assert: the FFT measure reaches Xyce
@@ -142,12 +127,9 @@ class MeasureDirectiveChecks(unittest.TestCase):
     def test_edited_measure_reaches_run_netlist(self) -> None:
         # arrange: a transient netlist
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\ncat \"$1\"\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "edit-meas.cir"
             netlist.write_text("* Edit measure\nV1 1 0 1\nR1 1 0 1k\n.TRAN 1u 1m\n.MEASURE TRAN vold MAX V(1)\n.END\n")
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_ECHO_NETLIST": "1"}), self.id()) as app:
                 # step: open configuration and edit the measure
                 app.get_by_id("main_configure").click()
                 measure = app.get_by_id("simulation_measure")

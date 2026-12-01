@@ -1,3 +1,4 @@
+import sys
 import tempfile
 import unittest
 
@@ -10,14 +11,14 @@ class PluginConfigDialogChecks(unittest.TestCase):
 
     def test_dialog_shows_configured_path_on_open(self) -> None:
         # arrange: launch the application in a session scoped to this test
-        with TestSession(launch(args=["--xyce", "/bin/echo"]), self.id()) as app:
+        with TestSession(launch(args=["--xyce", sys.executable]), self.id()) as app:
             # step 1: open the plugin configuration dialog from the toolbar
             app.get_by_id("main_plugin_settings").click()
             # arrange: locate the xyce path text box inside the dialog
             field = app.get_by_id("plugin_config_path")
             field.wait_for_exists()
             # assert: the value shown matches the configured path
-            expect(field).to_have_value("/bin/echo")
+            expect(field).to_have_value(sys.executable)
 
     def test_accepted_path_persists_across_launches(self) -> None:
         # arrange: an isolated configuration root both launches share
@@ -27,7 +28,7 @@ class PluginConfigDialogChecks(unittest.TestCase):
                 app.get_by_id("main_plugin_settings").click()
                 field = app.get_by_id("plugin_config_path")
                 field.wait_for_exists()
-                field.fill("/bin/echo")
+                field.fill(sys.executable)
                 app.get_by_id("plugin_config_ok").click()
                 # assert: the dialog closes after the acceptance
                 field.wait_for_gone()
@@ -37,11 +38,11 @@ class PluginConfigDialogChecks(unittest.TestCase):
                 field = app.get_by_id("plugin_config_path")
                 field.wait_for_exists()
                 # assert: the path persisted across the relaunch
-                expect(field).to_have_value("/bin/echo")
+                expect(field).to_have_value(sys.executable)
 
     def test_invalid_path_reports_error_and_dialog_stays_open(self) -> None:
         # arrange: launch the application in a session scoped to this test
-        with TestSession(launch(args=["--xyce", "/bin/echo"]), self.id()) as app:
+        with TestSession(launch(args=["--xyce", sys.executable]), self.id()) as app:
             # step 1: open the dialog and type a path that does not exist
             app.get_by_id("main_plugin_settings").click()
             field = app.get_by_id("plugin_config_path")
@@ -58,7 +59,7 @@ class PluginConfigDialogChecks(unittest.TestCase):
 
     def test_dialog_opens_with_the_path_field_focused(self) -> None:
         # arrange: launch the application in a session scoped to this test
-        with TestSession(launch(args=["--xyce", "/bin/echo"]), self.id()) as app:
+        with TestSession(launch(args=["--xyce", sys.executable]), self.id()) as app:
             # step 1: open the plugin configuration dialog from the toolbar
             app.get_by_id("main_plugin_settings").click()
             # assert: the caption names the value the field edits
@@ -73,7 +74,7 @@ class PluginConfigDialogChecks(unittest.TestCase):
 
     def test_cancel_discards_the_rejected_value(self) -> None:
         # arrange: launch and open the dialog with a valid configured path
-        with TestSession(launch(args=["--xyce", "/bin/echo"]), self.id()) as app:
+        with TestSession(launch(args=["--xyce", sys.executable]), self.id()) as app:
             app.get_by_id("main_plugin_settings").click()
             field = app.get_by_id("plugin_config_path")
             field.wait_for_exists()
@@ -88,7 +89,7 @@ class PluginConfigDialogChecks(unittest.TestCase):
             app.get_by_id("main_plugin_settings").click()
             field = app.get_by_id("plugin_config_path")
             field.wait_for_exists()
-            expect(field).to_have_value("/bin/echo")
+            expect(field).to_have_value(sys.executable)
             expect(app.get_by_id("plugin_config_error")).not_().to_exist()
 
 

@@ -14,33 +14,12 @@ class SmithChartChecks(unittest.TestCase):
         # arrange: a fake Xyce that writes a three-step touchstone beside its netlist
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "lin-simple-with-step-01.s2p"
-            exe = Path(tmp) / "Xyce"
-            exe.write_text(
-                "#!/bin/sh\n"
-                f"cat > '{output}' <<'EOF'\n"
-                "[Version] 2.0\n"
-                "# Hz S RI R 50\n"
-                "[Number of Ports] 2\n"
-                "[Two-Port Data Order] 12_21\n"
-                "[Number of Frequencies] 2\n"
-                "[Reference] 50 50\n"
-                "[Network Data]\n"
-                "1.0e+08 0.20 0.00 0.80 0.00 0.80 0.00 -0.20 0.00\n"
-                "2.0e+08 0.10 0.10 0.70 -0.10 0.70 -0.10 -0.10 0.10\n"
-                "1.0e+08 0.21 0.00 0.79 0.00 0.79 0.00 -0.21 0.00\n"
-                "2.0e+08 0.11 0.10 0.69 -0.10 0.69 -0.10 -0.11 0.10\n"
-                "1.0e+08 0.22 0.00 0.78 0.00 0.78 0.00 -0.22 0.00\n"
-                "2.0e+08 0.12 0.10 0.68 -0.10 0.68 -0.10 -0.12 0.10\n"
-                "EOF\n"
-                "echo 'Simulation completed.'\n"
-            )
-            os.chmod(exe, 0o755)
             # arrange: a scratch copy of the repository netlist that declares three steps
             source = Path(__file__).resolve().parents[1] / "netlists" / "lin-simple-with-step-01.cir"
             netlist = Path(tmp) / "lin-simple-with-step-01.cir"
             shutil.copy(source, netlist)
             # arrange: launch the application with the fake simulator
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_OUTPUT_PATH": str(output), "XYCE_FAKE_OUTPUT_TEXT": "[Version] 2.0|# Hz S RI R 50|[Number of Ports] 2|[Two-Port Data Order] 12_21|[Number of Frequencies] 2|[Reference] 50 50|[Network Data]|1.0e+08 0.20 0.00 0.80 0.00 0.80 0.00 -0.20 0.00|2.0e+08 0.10 0.10 0.70 -0.10 0.70 -0.10 -0.10 0.10|1.0e+08 0.21 0.00 0.79 0.00 0.79 0.00 -0.21 0.00|2.0e+08 0.11 0.10 0.69 -0.10 0.69 -0.10 -0.11 0.10|1.0e+08 0.22 0.00 0.78 0.00 0.78 0.00 -0.22 0.00|2.0e+08 0.12 0.10 0.68 -0.10 0.68 -0.10 -0.12 0.10", "XYCE_FAKE_STDOUT": "Simulation completed."}), self.id()) as app:
                 # act: run the simulation
                 app.get_by_id("main_run").click()
                 # assert: the produced touchstone opens as a chart tab and the run finishes

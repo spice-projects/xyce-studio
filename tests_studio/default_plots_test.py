@@ -12,12 +12,9 @@ class DefaultPlotChecks(unittest.TestCase):
     def test_a_plotted_quantity_missing_from_the_print_is_added_to_it(self) -> None:
         # arrange: a transient netlist whose print names a voltage while the chart plots a current
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\ncat \"$1\"\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("* plot\nR1 1 0 1k\nL1 1 0 1m\n.TRAN 1m 10m\n.PRINT TRAN V(1)\n.PLOT I(L1)\n.END\n")
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_ECHO_NETLIST": "1"}), self.id()) as app:
                 # act: run the simulation
                 app.get_by_id("main_run").click()
                 # assert: the run netlist prints the plotted quantity beside the requested one
@@ -29,12 +26,9 @@ class DefaultPlotChecks(unittest.TestCase):
     def test_the_charts_follow_the_plot_directives_edited_before_a_rerun(self) -> None:
         # arrange: a netlist declaring one chart and a fake Xyce that produces the table
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1),I(L1)\n" "0,0,0\n" "1,1,2\n" "EOF\n" "echo 'Simulation completed.'\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("* plot\nR1 1 0 1k\nL1 1 0 1m\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(*) I(*)\n.PLOT V(1)\n.END\n")
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_CSV": "TIME,V(1),I(L1)|0,0,0|1,1,2", "XYCE_FAKE_STDOUT": "Simulation completed."}), self.id()) as app:
                 # step: run the netlist as declared
                 app.get_by_id("main_run").click()
                 chart = app.get_by_id("charts_view")
@@ -53,12 +47,9 @@ class DefaultPlotChecks(unittest.TestCase):
     def test_a_run_without_plot_directives_opens_an_empty_chart(self) -> None:
         # arrange: a fake Xyce that produces a two-signal table for a netlist with no .PLOT
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1),V(2)\n" "0,1,2\n" "1,2,3\n" "EOF\n" "echo 'Simulation completed.'\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(1) V(2)\n.END\n")
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_CSV": "TIME,V(1),V(2)|0,1,2|1,2,3", "XYCE_FAKE_STDOUT": "Simulation completed."}), self.id()) as app:
                 # act: run the simulation
                 app.get_by_id("main_run").click()
                 chart = app.get_by_id("charts_view")
@@ -75,12 +66,9 @@ class DefaultPlotChecks(unittest.TestCase):
     def test_a_run_without_plot_directives_keeps_the_chosen_signal_on_the_next_run(self) -> None:
         # arrange: a fake Xyce that produces a two-signal table for a netlist with no .PLOT
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1),V(2)\n" "0,1,2\n" "1,2,3\n" "EOF\n" "echo 'Simulation completed.'\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(1) V(2)\n.END\n")
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_CSV": "TIME,V(1),V(2)|0,1,2|1,2,3", "XYCE_FAKE_STDOUT": "Simulation completed."}), self.id()) as app:
                 # step: run once and plot one of the signals
                 app.get_by_id("main_run").click()
                 chart = app.get_by_id("charts_view")
@@ -105,12 +93,9 @@ class DefaultPlotChecks(unittest.TestCase):
     def test_an_added_empty_chart_survives_the_next_run(self) -> None:
         # arrange: a fake Xyce that produces a two-signal table for a netlist with no .PLOT
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1),V(2)\n" "0,1,2\n" "1,2,3\n" "EOF\n" "echo 'Simulation completed.'\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(1) V(2)\n.END\n")
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_CSV": "TIME,V(1),V(2)|0,1,2|1,2,3", "XYCE_FAKE_STDOUT": "Simulation completed."}), self.id()) as app:
                 # step: run once, add a second chart and plot a signal on the first
                 app.get_by_id("main_run").click()
                 chart = app.get_by_id("charts_view")
@@ -137,13 +122,10 @@ class DefaultPlotChecks(unittest.TestCase):
     def test_a_rerun_dropping_a_plotted_signal_keeps_the_other_charts(self) -> None:
         # arrange: a fake Xyce that prints the signals the run netlist asks for
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\n" "DIR=$(dirname \"$1\")\n" "if grep -q 'V(2)' \"$1\"; then\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1),V(2)\n" "0,1,2\n" "1,2,3\n" "EOF\n" "else\n" "cat > \"$DIR/netlist.cir.csv\" <<'EOF'\n" "TIME,V(1)\n" "0,1\n" "1,2\n" "EOF\n" "fi\n" "echo 'Simulation completed.'\n")
-            os.chmod(exe, 0o755)
             netlist = Path(tmp) / "tran.cir"
             original = "R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV V(1) V(2)\n.END\n"
             netlist.write_text(original)
-            with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_CSV_WHEN_CONTAINS": "V(2)", "XYCE_FAKE_CSV_WHEN_MATCH": "TIME,V(1),V(2)|0,1,2|1,2,3", "XYCE_FAKE_CSV": "TIME,V(1)|0,1|1,2", "XYCE_FAKE_STDOUT": "Simulation completed."}), self.id()) as app:
                 # step: run once, add a chart and plot one signal on each chart
                 app.get_by_id("main_run").click()
                 chart = app.get_by_id("charts_view")

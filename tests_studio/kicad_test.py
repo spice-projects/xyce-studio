@@ -1,4 +1,5 @@
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,7 +18,7 @@ class KiCadPluginChecks(unittest.TestCase):
             netlist = Path(tmp) / "other.cir"
             netlist.write_text("R2 1 0 2k\n.END\n")
             env = {"XYCE_STUDIO_SCHEMATIC": str(schematic)}
-            with TestSession(launch(args=["--xyce", "/bin/echo", "--netlist", str(netlist)], env=env), self.id()) as app:
+            with TestSession(launch(args=["--xyce", sys.executable, "--netlist", str(netlist)], env=env), self.id()) as app:
                 # assert: the editor shows the schematic export, not the command line netlist
                 editor = app.get_by_id("netlist_editor")
                 editor.wait_for_exists()
@@ -45,11 +46,8 @@ class KiCadPluginChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             schematic = Path(tmp) / "board.net"
             schematic.write_text("R1 1 0 1k\nV1 1 0 5\n.TRAN 1m 10m\n.END\n")
-            exe = Path(tmp) / "Xyce"
-            exe.write_text("#!/bin/sh\ncat \"$1\"\n")
-            os.chmod(exe, 0o755)
-            env = {"XYCE_STUDIO_SCHEMATIC": str(schematic)}
-            with TestSession(launch(args=["--xyce", str(exe)], env=env), self.id()) as app:
+            env = {"XYCE_STUDIO_SCHEMATIC": str(schematic), "XYCE_FAKE_ECHO_NETLIST": "1"}
+            with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"]], env=env), self.id()) as app:
                 # step: open the simulation dialog and raise the end time
                 app.get_by_id("main_configure").click()
                 final = app.get_by_id("simulation_tran_final_time")

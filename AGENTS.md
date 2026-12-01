@@ -45,6 +45,7 @@ After editing:
 - The scenarios run the real debug build through the Albor automation harness (`tools/automation-harness` in the Albor checkout); run them with the repository virtual environment: `.venv/bin/python tests_studio/run.py` (the runner finds the sibling `../albor` checkout, or pass `--harness` / set `ALBOR_HARNESS_DIR`)
 - While developing or fixing one scenario, run only that test (it launches the real app, so keep it to the minimum): `.venv/bin/python tests_studio/run.py tests_studio.<module>.<Class>.<test_name>` — run the full suite once when the work is done to make sure nothing else got affected
 - Native context menus are not bound by the automation host; views expose semantic actions instead (see the context-menu recipe in `tests_studio/AUTOMATION.md`) — wire any new native-rendered action to such an action when it needs integration coverage
+- Scenarios that need a run launch the portable `fake-xyce` helper through `ALBOR_FAKE_XYCE` and its `XYCE_FAKE_*` variables; never write a platform-specific shell script
 - Test methods must be self-contained: no helper functions, no shared utilities between tests; test doubles are the only shared objects (same rule as the unit tests above)
 
 ## UI (Albor studio)
