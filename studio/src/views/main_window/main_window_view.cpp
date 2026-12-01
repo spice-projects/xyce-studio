@@ -1,6 +1,5 @@
 #include "views/main_window/main_window_view.h"
 
-#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <utility>
@@ -366,21 +365,7 @@ void studio::MainWindowView::set_event_handler(MainWindowViewEvents* handler) {
     // the copy action copies the selection, or the whole log when nothing is selected
     m_root->set_on_output_copy_clicked([this] { copy_output(); });
     // the exit action closes the shell window, which the application tears down
-    m_root->set_on_exit_clicked([this] {
-#ifdef XYCE_STUDIO_AUTOMATION
-        // a window that leaves another open closes at once, because the host keeps serving it
-        if (m_app->window_count() > 1) {
-            (void)m_app->request_close(m_handle);
-            return;
-        }
-        // the delayed close lets the automation host write its reply before the transport stops
-        albor::Application* app = m_app;
-        const albor::WindowHandle handle = m_handle;
-        (void)m_app->timers().schedule_once([app, handle] { (void)app->request_close(handle); }, std::chrono::milliseconds(50));
-#else
-        (void)m_app->request_close(m_handle);
-#endif
-    });
+    m_root->set_on_exit_clicked([this] { (void)m_app->request_close(m_handle); });
 }
 
 void studio::MainWindowView::set_netlist_text(std::string_view content) {

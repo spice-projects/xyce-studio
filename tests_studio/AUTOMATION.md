@@ -106,9 +106,6 @@ with tempfile.TemporaryDirectory() as scratch:
   (multiline text field), `main_status` (status row), `main_progress` (status
   run readout), `main_progress_bar` (the run bar; `indeterminate` while no
   percentage is reported), absent while no run is live.
-- `main_exit` delays the last window close briefly under automation, so the
-  host writes its reply before it stops (temporary workaround for
-  AlborCore/albor#287).
 
 ### Edit the simulation parameters (from `simulation_parameters_test.py`)
 
