@@ -32,6 +32,12 @@ find_path(POCKETFFT_INCLUDE_DIRS "pocketfft_hdronly.h")
 add_library(xyce-core STATIC ${CORE_SOURCES})
 add_library(xyce::core ALIAS xyce-core)
 
+# the header-only transform warns from its inlined iterators at -O3 under gcc, which is a false positive
+# in the vendored code rather than a read the caller forgets, so the translation unit that includes it opts out
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties("src/dsp/fft.cpp" PROPERTIES COMPILE_OPTIONS "-Wno-maybe-uninitialized")
+endif()
+
 # the shared core publishes its sources and the standard it is written in to every consumer
 target_include_directories(xyce-core
     PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src"

@@ -84,9 +84,9 @@ int studio::run_application(const std::vector<std::string_view>& arguments) {
         // the shell owns the windows and the event loop
         studio::StudioApp app(
             std::move(config), application,
-            [](PluginConfig& plugin_config, albor::Application& application, std::unique_ptr<NetlistSource> netlist_source) -> std::unique_ptr<studio::ShellWindow> {
-                // the shell the application builds reads the configuration the app keeps
-                auto window = std::make_unique<studio::WindowInstance>(application, plugin_config, std::move(netlist_source));
+            [](PluginConfig& plugin_config, albor::Application& application_host, std::unique_ptr<NetlistSource> netlist_source) -> std::unique_ptr<studio::ShellWindow> {
+                // the shell the host application builds reads the configuration the app keeps
+                auto window = std::make_unique<studio::WindowInstance>(application_host, plugin_config, std::move(netlist_source));
                 // a refused shell leaves no window to own
                 if (!window->create())
                     return nullptr;
