@@ -13,6 +13,7 @@
 #include "albor/application/application.h"
 #include "albor/text/text_engine.h"
 #include "albor_embedded_fonts.h"
+#include "albor_embedded_icons.h"
 #include "app/run_application.h"
 #include "app/schematic_session.h"
 #include "app/startup_options.h"
@@ -50,6 +51,12 @@ int studio::run_application(const std::vector<std::string_view>& arguments) {
     try {
         // name the embedded family before the first window shapes any text
         albor::set_installed_font_family(std::string(albor::generated::DEFAULT_FAMILY));
+        // the application owns the window registry the shell builds into
+        albor::Application& application = albor::Application::instance();
+        // the build's icon is inherited by every window that names none
+        application.set_application_icon(albor::generated::application_icon());
+        // the build's identity reaches the taskbar, the Wayland app id and WM_CLASS
+        application.set_application_id(std::string(albor::generated::APPLICATION_ID));
         // the overrides the command line named, without the program name
         const studio::StartupOptions options = studio::parse_startup_options(arguments);
 #ifdef XYCE_STUDIO_AUTOMATION
@@ -76,7 +83,7 @@ int studio::run_application(const std::vector<std::string_view>& arguments) {
 #endif
         // the shell owns the windows and the event loop
         studio::StudioApp app(
-            std::move(config), albor::Application::instance(),
+            std::move(config), application,
             [](PluginConfig& plugin_config, albor::Application& application, std::unique_ptr<NetlistSource> netlist_source) -> std::unique_ptr<studio::ShellWindow> {
                 // the shell the application builds reads the configuration the app keeps
                 auto window = std::make_unique<studio::WindowInstance>(application, plugin_config, std::move(netlist_source));

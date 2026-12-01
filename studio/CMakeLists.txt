@@ -55,6 +55,16 @@ albor_build_font_assets(xyce-studio-lib
         "JetBrains Mono" regular "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/JetBrainsMono-Regular.ttf"
 )
 
+# the window icon and the reverse-DNS identity travel with the library, so the composition root applies the build's values
+albor_build_icon_assets(xyce-studio-lib
+    APP_ID com.github.spice-projects.xyce-studio
+    ICONS
+        16 "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/app-16.png"
+        32 "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/app-32.png"
+        48 "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/app-48.png"
+        64 "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/app-64.png"
+)
+
 # the views live under one directory, and the analysis components share one manifest
 set(STUDIO_VIEWS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/views")
 set(SIMULATION_MANIFEST "${STUDIO_VIEWS_DIR}/simulation_parameters/simulation_ui.manifest")
@@ -122,6 +132,10 @@ target_link_libraries(xyce-studio PRIVATE xyce::studio)
 if(WIN32)
     set_target_properties(xyce-studio PROPERTIES WIN32_EXECUTABLE ON)
     target_link_libraries(xyce-studio PRIVATE shell32)
+    # the executable carries the file icon Explorer shows, which the framework cannot set at runtime
+    target_sources(xyce-studio PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/assets/app.rc")
+    # the resource compiler resolves the icon beside the script it names
+    target_include_directories(xyce-studio PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/assets")
 endif()
 
 # the dev runtime carries the automation host when ALBOR_AUTOMATION is on, which

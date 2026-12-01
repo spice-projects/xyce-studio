@@ -1,0 +1,2 @@
+// the executable icon Explorer and the file properties read, which the runtime window icon does not replace
+IDI_ICON1 ICON "xyce-studio.ico"

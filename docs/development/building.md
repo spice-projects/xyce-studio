@@ -32,12 +32,13 @@ Four presets remain in `CMakePresets.json`:
   instrumentation.
 - `asan` — CI sanitizer build using the vendored port.
 
-Albor is not published in the vcpkg registry. Its published GitHub release is
-`v0.0.1`; the overlay port vendored in `.ports/albor` pins that release's commit
-`7d2f0c6f52a780762802d667a0a49fa5eed110a7` (version 0.0.1). `.ports` is the single
-overlay directory. Local development still uses the sibling `../albor` checkout via
-`ALBOR_LOCAL_SOURCE_DIR`, but the root `CMakeLists.txt` no longer adds that
-checkout's port to `VCPKG_OVERLAY_PORTS`.
+Albor is not published in the vcpkg registry. Its latest GitHub release is
+`v0.0.1`, which predates the application icon and identity API; the overlay port
+vendored in `.ports/albor` pins the main commit
+`073cc8d6a397def3d5112651c6bfd60d061539af` (version 0.0.1, port-version 2).
+`.ports` is the single overlay directory. Local development still uses the
+sibling `../albor` checkout via `ALBOR_LOCAL_SOURCE_DIR`, but the root
+`CMakeLists.txt` no longer adds that checkout's port to `VCPKG_OVERLAY_PORTS`.
 
 The vcpkg binary cache (`.vcpkg-cache/`) and ccache speed up rebuilds;
 first configuration downloads and builds dependencies (Albor, protobuf,
@@ -52,6 +53,19 @@ The binary runs in two modes:
 - **KiCad plugin mode**: launched by KiCad over IPC using the
   `KICAD_API_SOCKET` and `KICAD_API_TOKEN` environment variables; the
   plugin entrypoint metadata is the `plugin.json` packaged with the build.
+
+## Application icon and identity
+
+The build embeds the window icon sizes and the reverse-DNS identity
+`com.github.spice-projects.xyce-studio`, and the composition root applies them
+before the first window. A window that names no icon inherits that set.
+
+Packaging still owns the launcher and file icons. Windows compiles
+`studio/assets/app.rc`, so Explorer and the file properties show
+`studio/assets/xyce-studio.ico`. A macOS distribution needs an application
+bundle with `CFBundleIconFile` and a matching `CFBundleIdentifier`, and a Linux
+distribution needs `share/applications/com.github.spice-projects.xyce-studio.desktop`
+plus the hicolor PNGs beside it.
 
 ## UI integration tests
 
