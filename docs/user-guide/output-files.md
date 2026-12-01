@@ -146,5 +146,5 @@ them with the same tecplot parser.
 - `Xyce -r <name> [-a]` — raw override file with all circuit variables,
   regardless of the `.PRINT` variable lists; parsed by the raw parser
 - `.LIN` — Touchstone s-parameter output (`.s2p`); parsed by the
-  touchstone parser
+  touchstone parser and opened on the [Smith plane](charts.md#smith-charts-and-touchstone-files)
 - `.OP` — operating point data in the log file, not a plottable file

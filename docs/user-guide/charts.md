@@ -2,8 +2,8 @@
 
 After a successful simulation the charts panel opens automatically. You
 can also switch to it with the **Charts** toolbar tool, or open a Xyce
-simulation output file (`.raw`, `.prn`, `.csv`, `.csd` or `.dat`) directly in
-standalone mode.
+simulation output file (`.raw`, `.prn`, `.csv`, `.csd` or `.dat`) or a
+Touchstone file (`.s2p`, `.s3p`, … or `.ts`) directly in standalone mode.
 
 ![Transient charts](images/charts-transient.png)
 
@@ -111,6 +111,27 @@ the window and frequency range) with one chart per expression.
 Status-bar errors: *“No expressions selected for FFT”*,
 *“FFT computation skipped: no data in the selected range”*,
 *“FFT computation failed”*.
+
+## Smith charts and Touchstone files
+
+Touchstone s-parameter files (`.s2p`, `.s3p`, … or `.ts`) open in the charts
+panel like any other output file: with **File > Open**, or as the result of a
+`.LIN` analysis run.
+
+- Opening a Touchstone file directly creates one tab that plots the network on
+  the Smith plane. The diagonal reflection coefficients (`S11`, `S22`, …) are
+  plotted by default, and **Add/Remove Plots** offers those entries.
+- A `.LIN` run adds two tabs: the rectangular s-parameter charts (dB
+  magnitudes) and a **Smith Chart** tab for the same network.
+
+The Smith plane is fixed to the unit circle (|Γ| ≤ 1), so it does not zoom:
+**Zoom to Fit**, **Autorange** and the chart-stack actions are not offered on
+it. Hovering a trace reads out the frequency, the reflection coefficient Γ,
+|Γ| and its angle, the normalized impedance z, the ohmic impedance Z and —
+where defined — the VSWR and return loss.
+
+The step tool works the same as on rectangular charts when the network
+carries sweep steps.
 
 ## Step Tool
 
