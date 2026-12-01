@@ -55,15 +55,21 @@ The binary runs in two modes:
 
 ## UI integration tests
 
-UI tests drive the real debug build through the `albor_automation`
-framework and live in `tests_studio/`:
+UI tests drive the real debug build through the Albor automation harness
+(`tools/automation-harness` in the Albor checkout) and live in `tests_studio/`:
 
 ```bash
-.venv/bin/python -m unittest discover -s tests_studio -p "*_test.py"
+.venv/bin/python tests_studio/run.py
 ```
 
+The runner finds the sibling `../albor` checkout; pass `--harness` or set
+`ALBOR_HARNESS_DIR` to use another checkout, and `--app` to drive another
+executable. A single scenario runs with
+`.venv/bin/python tests_studio/run.py tests_studio.<module>.<Class>.<test_name>`.
+
 The KiCad plugin mode scenario requires `pynng`
-(`pip install pynng`); it simulates the KiCad API server in-process.
+(`pip install pynng`); it simulates the KiCad API server in-process. The chart
+scenarios use Pillow (`pip install pillow`) to compare captured frames.
 
 ## Build the KiCad plugin package
 

@@ -18,7 +18,7 @@
   - **vcpkg binary cache** (local): `.vcpkg-cache/` is auto-populated via `VCPKG_BINARY_SOURCES` in CMake presets. Caches Albor/protobuf/nng compilation between clean builds.
   - **ccache** (local): enabled via `CMAKE_{C,CXX}_COMPILER_LAUNCHER` in CMake presets. Inspect with `ccache --show-stats`; clear with `ccache --clear`.
   - **CI**: both caches are persisted via `actions/cache@v5` keyed on runner OS + content hash. First CI run builds from source (~hour); subsequent runs restore in seconds.
-- Studio debug builds embed the Albor automation host used by the `tests_studio` scenarios; the binary is `.build-debug/xyce-studio` and exposes its semantic tree to `albor_automation` (release builds do not embed the host).
+- Studio debug builds embed the Albor automation host used by the `tests_studio` scenarios; the binary is `.build-debug/xyce-studio` and exposes its semantic tree to the Albor automation harness (`tools/automation-harness` in the Albor checkout; release builds do not embed the host).
 
 ## Workflow
 
@@ -42,8 +42,8 @@ After editing:
 
 - All UI work requires UI integration tests in `tests_studio/`; a UI change without a scenario exercising it is incomplete
 - The integration test documentation lives at `tests_studio/AUTOMATION.md` — read it before writing scenarios; every recipe there is reverse engineered from a passing test
-- The scenarios run the real debug build through the `albor_automation` framework (session/launch, locators, `expect` polling); run them with the repository virtual environment: `.venv/bin/python -m unittest discover -s tests_studio -p "*_test.py"`
-- While developing or fixing one scenario, run only that test (it launches the real app, so keep it to the minimum): `.venv/bin/python -m unittest tests_studio.<module>.<Class>.<test_name>` — run the full suite once when the work is done to make sure nothing else got affected
+- The scenarios run the real debug build through the Albor automation harness (`tools/automation-harness` in the Albor checkout); run them with the repository virtual environment: `.venv/bin/python tests_studio/run.py` (the runner finds the sibling `../albor` checkout, or pass `--harness` / set `ALBOR_HARNESS_DIR`)
+- While developing or fixing one scenario, run only that test (it launches the real app, so keep it to the minimum): `.venv/bin/python tests_studio/run.py tests_studio.<module>.<Class>.<test_name>` — run the full suite once when the work is done to make sure nothing else got affected
 - Native context menus are not bound by the automation host; views expose semantic actions instead (see the context-menu recipe in `tests_studio/AUTOMATION.md`) — wire any new native-rendered action to such an action when it needs integration coverage
 - Test methods must be self-contained: no helper functions, no shared utilities between tests; test doubles are the only shared objects (same rule as the unit tests above)
 

@@ -48,6 +48,9 @@ namespace studio
         // add an output file the standalone shell opens in the charts once it is up
         void set_startup_dataset(const std::filesystem::path& path);
 
+        // name the stop file the automation harness writes to end the run
+        void set_stop_file(const std::filesystem::path& path);
+
     private:
         // build and show one shell through the factory, returning null when it could not be created
         ShellWindow* build_window(std::unique_ptr<NetlistSource> netlist_source = nullptr);
@@ -78,6 +81,9 @@ namespace studio
 
         // the output files the charts open once the shell is up, empty when none was requested
         std::vector<std::filesystem::path> m_startup_datasets;
+
+        // the stop file the automation harness writes to end the run, empty when none was named
+        std::filesystem::path m_stop_file;
 
         // the shell windows the application keeps alive
         WindowSet m_windows;

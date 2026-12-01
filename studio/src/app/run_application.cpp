@@ -52,6 +52,10 @@ int studio::run_application(const std::vector<std::string_view>& arguments) {
         albor::set_installed_font_family(std::string(albor::generated::DEFAULT_FAMILY));
         // the overrides the command line named, without the program name
         const studio::StartupOptions options = studio::parse_startup_options(arguments);
+#ifdef XYCE_STUDIO_AUTOMATION
+        // the automation harness names the stop file it writes as the first positional argument
+        const std::filesystem::path stop_file = !arguments.empty() && !arguments.front().empty() && arguments.front().front() != '-' ? std::filesystem::path(std::string(arguments.front())) : std::filesystem::path();
+#endif
         // the requested verbosity applies before the first log line the shell writes
         apply_log_level(options.log_level);
         // load the persisted configuration before the overrides apply
@@ -83,6 +87,11 @@ int studio::run_application(const std::vector<std::string_view>& arguments) {
                 return window;
             },
             std::move(schematic));
+#ifdef XYCE_STUDIO_AUTOMATION
+        // the harness ends the run by creating the stop file it named
+        if (!stop_file.empty())
+            app.set_stop_file(stop_file);
+#endif
         // a --netlist argument opens a netlist at startup in the standalone shell
         if (!options.netlist.empty())
             app.set_startup_netlist(options.netlist);

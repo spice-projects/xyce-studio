@@ -6,25 +6,23 @@ test in `tests_studio/`; the referenced tests are the executable documentation.
 
 ## Overview
 
-- The tests use the `albor_automation` package (repository root). The scenarios
-  mirror the test-facing API of `slint_automation` (the Slint frontend's
-  framework) but do not abstract over both toolkits: the transport, handshake,
-  framing and tool surface differ fundamentally between the two.
+- The tests use Albor's `albor_automation` package from
+  `tools/automation-harness` in the sibling Albor checkout. The repository no
+  longer carries its own copy or its unit suite; both belong to the framework.
 - Direct protocol use is not allowed in the scenarios: tests must drive the
   application exclusively through the public `albor_automation` API
   (`launch`/`TestSession`, `get_by_id` locators, `expect` assertions and the
-  `app` facade methods). Never build JSON-RPC requests, touch the socket
-  endpoint or reach the transport layer (`McpClient`, private client members)
-  from a test body — if a needed interaction is missing from the framework,
-  extend `albor_automation` first (with unit tests in
-  `tests/albor_automation`), then use it from the scenario.
+  `app` facade methods). Never build JSON-RPC requests, touch the socket or
+  pipe endpoint or reach the transport layer (`McpClient`, private client
+  members) from a test body — if a needed interaction is missing from the
+  framework, extend the Albor harness upstream, then use it from the scenario.
 - The application under test is the debug build
   `.build-debug/xyce-studio` (the `debug` CMake preset,
   built with `ALBOR_DEV=ON` and `ALBOR_AUTOMATION=ON` against the local Albor
   checkout). Release builds do not embed the automation host.
-- Run one module: `.venv/bin/python -m unittest tests_studio.<module>` from
-  the repository root, or run everything with
-  `.venv/bin/python -m unittest discover -s tests_studio -p "*_test.py"`.
+- Run one test: `.venv/bin/python tests_studio/run.py tests_studio.<module>.<Class>.<test_name>`
+  from the repository root, or run everything with
+  `.venv/bin/python tests_studio/run.py`.
 
 ## Building blocks
 
@@ -50,9 +48,9 @@ stdout/stderr) into `artifacts/<test id>/` when the block raises. A scenario
 that relaunches uses two sequential `with` blocks, so one application instance
 is never shared across tests or across a launch boundary.
 
-`albor_automation/test_case.py` keeps an optional `AlborTestCase` adapter over
-the session for suites that prefer `setUp`-based launching; the scenarios in
-this folder do not use it.
+The harness keeps an optional `AlborTestCase` adapter over the session for
+suites that prefer `setUp`-based launching; the scenarios in this folder do not
+use it.
 
 Launch variants (from `albor_automation.albor_application.launch`):
 
@@ -62,11 +60,13 @@ Launch variants (from `albor_automation.albor_application.launch`):
 | With a configured Xyce executable | `launch(args=["--xyce", "/bin/echo"])` |
 | Extra application variables | `launch(env={"XDG_CONFIG_HOME": config_root})` |
 
-- Launches are isolated by default: each run gets its own ephemeral socket,
-  token and a clean temporary configuration directory. `config_dir=False`
+- Launches are isolated by default: each run gets its own ephemeral socket or
+  pipe, token and a clean temporary configuration directory. `config_dir=False`
   keeps the developer configuration in play.
-- The executable resolves from the `ALBOR_TEST_APPLICATION` environment
-  variable when set, otherwise from the studio debug build.
+- The harness never guesses an executable: `launch()` reads
+  `ALBOR_TEST_APPLICATION`, which `tests_studio/run.py` publishes from
+  `--app` or the debug build. Pass `--harness` or set `ALBOR_HARNESS_DIR` to
+  select a different Albor checkout.
 - `ALBOR_TEST_ARTIFACTS` redirects the failure artifacts root (the session
   default is `artifacts/`).
 - Set `ALBOR_AUTOMATION_DEBUG=1` to mirror the debug protocol log to stderr.
@@ -590,17 +590,16 @@ with TestSession(launch(args=["--dataset", str(dataset)]), self.id()) as app:
   application outside the block, and a relaunch uses a second block.
 - Test methods must be self-contained: no helper functions and no shared
   utilities between tests; test doubles (fake processes, fake transports) are
-  the only shared objects, mirroring the framework unit tests in
-  `tests/albor_automation`.
+  the only shared objects, mirroring the harness unit tests in the Albor
+  checkout.
 - Wait with explicit timeouts instead of sleeping; `expect(...)`,
   `wait_for_exists`/`wait_for_gone` and `wait_for_condition` poll
   automatically.
 - Never cache element handles across steps; resolve, act, then resolve again.
-- Framework unit tests live in `tests/albor_automation` and run in-process
-  with fakes exclusively; run them with
-  `.venv/bin/python -m unittest discover -s tests/albor_automation -p "*_test.py"`.
-- Tests must not perform any real network I/O; the unix-socket transport
-  against the embedded local automation host is the only allowed endpoint.
+- The harness owns its own unit tests under `tests/automation` in the Albor
+  checkout; this repository does not duplicate them.
+- Tests must not perform any real network I/O; the local socket or named pipe
+  against the embedded automation host is the only allowed endpoint.
 
 ## Failure artifacts
 
@@ -608,7 +607,7 @@ When a scenario fails, the session captures before closing the application:
 
 - `screenshot.png` — the window image (best effort, never masks the failure)
 - `tree.txt` — the raw semantic tree dump
-- `descriptor.json` — the automation host descriptor (socket/token paths)
+- `descriptor.json` — the automation host descriptor (endpoint and token paths)
 - `stdout.txt` / `stderr.txt` — the captured process output, which includes
   the `albor automation: serving <path>/host.json` line
 

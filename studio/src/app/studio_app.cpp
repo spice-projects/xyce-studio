@@ -1,8 +1,10 @@
 #include "app/studio_app.h"
 
+#include <chrono>
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <utility>
 
 #include <spdlog/spdlog.h>
@@ -31,6 +33,11 @@ void studio::StudioApp::set_startup_dataset(const std::filesystem::path& path) {
     m_startup_datasets.push_back(path);
 }
 
+void studio::StudioApp::set_stop_file(const std::filesystem::path& path) {
+    // the harness ends the run by creating the file it named on the command line
+    m_stop_file = path;
+}
+
 int studio::StudioApp::run() {
     // the plugin session supplies the schematic source the primary shell reads
     std::unique_ptr<NetlistSource> schematic_source = m_schematic != nullptr ? m_schematic->take_netlist_source() : nullptr;
@@ -53,8 +60,22 @@ int studio::StudioApp::run() {
     }
     // every window reports its close before the shell is released
     m_application.set_closed_handler([this](const albor::WindowHandle handle) { on_window_closed(handle); });
+    // the automation harness ends the run by creating the file it named
+    albor::TimerHandle stop_timer = 0;
+    if (!m_stop_file.empty())
+        stop_timer = m_application.timers().schedule_repeating([this] {
+            // a stop file ends the loop after the current frame
+            std::error_code error;
+            if (std::filesystem::exists(m_stop_file, error))
+                m_application.quit();
+        }, std::chrono::milliseconds(100));
     // block until the last window closes
-    return m_application.run();
+    const int exit_code = m_application.run();
+    // the timer must not outlive the run it ends
+    if (stop_timer != 0)
+        m_application.timers().cancel(stop_timer);
+    // hand back the exit code the run produced
+    return exit_code;
 }
 
 studio::ShellWindow* studio::StudioApp::build_window(std::unique_ptr<NetlistSource> netlist_source) {

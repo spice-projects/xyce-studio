@@ -342,6 +342,6 @@ Run the suites with the display held awake, because the automation host serves
 one request per frame:
 
 ```bash
-caffeinate -dimsu .venv/bin/python -m unittest discover -s tests_studio -p "*_test.py"
+caffeinate -dimsu .venv/bin/python tests_studio/run.py
 ./.build-debug/tests/xyce-studio-tests
 ```

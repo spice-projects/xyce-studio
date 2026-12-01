@@ -716,7 +716,7 @@ Conventional Commits prefix.
     bash build/check-format.sh
 
 The `tests_ui` line is historical: the `ui-integration` suite is retired and the native
-suite runs with `.venv/bin/python -m unittest discover -s tests_studio -p "*_test.py"`.
+suite runs with `.venv/bin/python tests_studio/run.py`.
 
 Plus green `build macos`, `build linux` and `build windows` workflows (with release jobs
 installing RuntimeDeps and uploading `xyce-studio-<platform>` artifacts), and a `coverage` job
