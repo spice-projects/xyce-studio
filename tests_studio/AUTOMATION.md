@@ -1,77 +1,46 @@
 # UI Automation Guide (Albor studio frontend)
 
 How to drive the Albor-based studio frontend from the python UI integration
-tests in this folder. Every recipe here is reverse engineered from a passing
-test in `tests_studio/`; the referenced tests are the executable documentation.
+tests in this folder. The harness API itself — `launch`/`TestSession`,
+locators, `expect`, the `app` facade, failure artifacts and the transport — is
+documented and maintained by Albor in `tools/automation-harness` and its
+`docs/automation.md`. This guide records only what is specific to
+xyce-studio: the runner, the launch overrides, the fake simulator, the semantic
+ids and the behaviors the scenarios depend on. Every recipe here is reverse
+engineered from a passing test in `tests_studio/`; the referenced tests are the
+executable documentation.
 
-## Overview
+## Running the scenarios
 
-- The tests use Albor's `albor_automation` package from
-  `tools/automation-harness` in the sibling Albor checkout. The repository no
-  longer carries its own copy or its unit suite; both belong to the framework.
-- Direct protocol use is not allowed in the scenarios: tests must drive the
-  application exclusively through the public `albor_automation` API
-  (`launch`/`TestSession`, `get_by_id` locators, `expect` assertions and the
-  `app` facade methods). Never build JSON-RPC requests, touch the socket or
-  pipe endpoint or reach the transport layer (`McpClient`, private client
-  members) from a test body — if a needed interaction is missing from the
-  framework, extend the Albor harness upstream, then use it from the scenario.
 - The application under test is the debug build
   `.build-debug/xyce-studio` (the `debug` CMake preset,
   built with `ALBOR_DEV=ON` and `ALBOR_AUTOMATION=ON` against the local Albor
   checkout). Release builds do not embed the automation host.
-- Run one test: `.venv/bin/python tests_studio/run.py tests_studio.<module>.<Class>.<test_name>`
-  from the repository root, or run everything with
-  `.venv/bin/python tests_studio/run.py`.
+- Run everything: `.venv/bin/python tests_studio/run.py`.
+- Run one test: `.venv/bin/python tests_studio/run.py tests_studio.<module>.<Class>.<test_name>`.
+- The runner finds the sibling `../albor` checkout; pass `--harness` or set
+  `ALBOR_HARNESS_DIR` to select another one, and `--app` to drive another
+  executable. `--artifacts` redirects the failure artifacts root.
+- Scenarios drive the application exclusively through the public harness API.
+  Never build JSON-RPC requests or reach the transport or private client
+  members; if an interaction is missing, extend the Albor harness upstream.
 
-## Building blocks
+## Launch overrides
 
-### Sessions and launch
+The scenarios configure the application through its own command line and
+environment; the harness only supplies the session.
 
-Tests derive from `unittest.TestCase` and scope the application with
-`TestSession` inside the test method — the same design as `slint_automation`:
-
-```python
-class PluginConfigDialogChecks(unittest.TestCase):
-    def test_dialog_shows_configured_path_on_open(self) -> None:
-        # arrange: launch the application in a session scoped to this test
-        with TestSession(launch(args=["--xyce", "/bin/echo"]), self.id()) as app:
-            app.get_by_id("main_plugin_settings").click()
-            field = app.get_by_id("plugin_config_path")
-            field.wait_for_exists()
-            expect(field).to_have_value("/bin/echo")
-```
-
-The session owns the launch for the duration of the `with` block and closes it
-on exit, collecting failure artifacts (screenshot, tree dump, descriptor,
-stdout/stderr) into `artifacts/<test id>/` when the block raises. A scenario
-that relaunches uses two sequential `with` blocks, so one application instance
-is never shared across tests or across a launch boundary.
-
-The harness keeps an optional `AlborTestCase` adapter over the session for
-suites that prefer `setUp`-based launching; the scenarios in this folder do not
-use it.
-
-Launch variants (from `albor_automation.albor_application.launch`):
-
-| Goal | Call |
+| Override | Effect |
 | --- | --- |
-| Plain start | `launch()` |
-| With a configured Xyce executable | `launch(args=["--xyce", "/bin/echo"])` |
-| Extra application variables | `launch(env={"XDG_CONFIG_HOME": config_root})` |
+| `--netlist <path>` | opens a `.cir` netlist through the same dispatch the Open action uses |
+| `--dataset <path>` | opens an output file in the chart panel; repeatable |
+| `--xyce <path>` | overrides the configured Xyce executable for the launch |
+| `XYCE_STUDIO_SCHEMATIC=<path>` | exports this schematic netlist into the plugin shell (automation builds) |
+| `XYCE_STUDIO_SAVE_PATH=<path>` | supplies the destination the native save panel cannot be driven to (automation builds) |
+| `XDG_CONFIG_HOME=<dir>` | isolates or shares the persisted configuration across launches; the app checks it first on every platform |
+| `TMPDIR` / `TEMP` / `TMP` | selects the root the private run directories land in |
 
-- Launches are isolated by default: each run gets its own ephemeral socket or
-  pipe, token and a clean temporary configuration directory. `config_dir=False`
-  keeps the developer configuration in play.
-- The harness never guesses an executable: `launch()` reads
-  `ALBOR_TEST_APPLICATION`, which `tests_studio/run.py` publishes from
-  `--app` or the debug build. Pass `--harness` or set `ALBOR_HARNESS_DIR` to
-  select a different Albor checkout.
-- `ALBOR_TEST_ARTIFACTS` redirects the failure artifacts root (the session
-  default is `artifacts/`).
-- Set `ALBOR_AUTOMATION_DEBUG=1` to mirror the debug protocol log to stderr.
-
-### Fake simulator
+## Fake simulator
 
 Scenarios that need a run launch the portable `fake-xyce` helper the debug
 preset builds beside the test binary (`.build-debug/tests/fake-xyce[.exe]`).
@@ -90,48 +59,8 @@ path to `--xyce` and names the behavior through the child environment:
 | `XYCE_FAKE_EXIT_CODE` | outcome the run reports |
 
 The helper replaces the per-test shell scripts, so the scenarios run on Windows
-as well as macOS and Linux.
-
-### Locators
-
-Locators are lazy: creating one does not touch the application; every action
-and read re-resolves against the live tree.
-
-- `app.get_by_id("plugin_config_path")` — semantic id, the only selector the
-  albor tree offers. Ids come from the `id:` attribute in the studio `.ui`
-  files (`studio/src/views/**.ui`), declared once and stable across rebuilds
-  — unlike the Slint frontend there is no ordinal/type/role selection.
-- `locator.exists()` / `wait_for_exists(timeout=...)` / `wait_for_gone(...)`
-  — presence polling, which is how tests sync with the event loop.
-- `locator.text()` reads the node name (the announced label),
-  `locator.value()` reads the editable value, `locator.writable()` reports
-  whether the node accepts a `fill`.
-
-A locator that resolves through a transport hiccup reads as absent rather
-than raising, so polling assertions survive a slow frame.
-
-### Assertions and waiting
-
-`expect(locator)` polls until the assertion holds or raises
-`AlborAssertionError` (an `AssertionError`, so the runner reports a failure)
-naming the node and the last observed state:
-
-```python
-expect(field).to_have_value("/bin/echo")
-expect(error).to_have_name("Selected path is not an executable file")
-expect(app.get_by_id("plugin_config_error")).not_().to_exist()
-```
-
-Available assertions: `to_exist`, `to_have_name`, `to_have_value`,
-`to_be_writable`, `to_have_state(flag)` (tree flags such as `disabled`,
-`focused`, `selected`, `read_only`, `multiline`, `expanded`), each accepting
-`timeout=` and `poll_interval=` keywords. `not_()` flips the polarity.
-
-For compound conditions use the application-level poller:
-
-```python
-app.wait_for_condition(lambda: app.is_running() is False, timeout=10.0, message="expected the application process to exit")
-```
+as well as macOS and Linux. A run that needs a live process uses
+`XYCE_FAKE_SLEEP_MS`; the helper sleeps in-process, so a cancel tears it down.
 
 ## Recipes
 
@@ -161,11 +90,8 @@ with tempfile.TemporaryDirectory() as scratch:
         expect(save).to_have_state("disabled")
 ```
 
-- `editor.fill(...)` replaces the whole value through the edit path, so it
-  raises the shell's edit signal exactly like a keystroke — the dirty marker
-  follows.
-- The save lands inside the click handler, so poll the file on disk with
-  `app.wait_for_condition` instead of reading it once.
+- The save lands inside the click handler, so poll the file on disk instead of
+  reading it once.
 - An untitled editor (launched without `--netlist`) starts empty and clean;
   its save flow runs the native save panel, which automation cannot drive —
   that decision logic is covered by the presenter unit tests in
@@ -180,12 +106,15 @@ with tempfile.TemporaryDirectory() as scratch:
   (multiline text field), `main_status` (status row), `main_progress` (status
   run readout), `main_progress_bar` (the run bar; `indeterminate` while no
   percentage is reported), absent while no run is live.
+- `main_exit` delays the last window close briefly under automation, so the
+  host writes its reply before it stops (temporary workaround for
+  AlborCore/albor#287).
 
 ### Edit the simulation parameters (from `simulation_parameters_test.py`)
 
 The dialog opens from `main_configure` and starts on the tab that matches the
-analysis the netlist declares. Its fields are ordinary `TextField` values, and
-the acceptance rewrites the managed directive in the editor:
+analysis the netlist declares. Its acceptance rewrites the managed directive
+in the editor:
 
 ```python
 with TestSession(launch(args=["--netlist", str(netlist)]), self.id()) as app:
@@ -269,17 +198,20 @@ The dialog opens from the main window toolbar button; the field resolves
 against the dialog's semantic ids once the dialog is up:
 
 ```python
-with TestSession(launch(args=["--xyce", "/bin/echo"]), self.id()) as app:
+with TestSession(launch(args=["--xyce", sys.executable]), self.id()) as app:
     app.get_by_id("main_plugin_settings").click()
     field = app.get_by_id("plugin_config_path")
     field.wait_for_exists()
-    expect(field).to_have_value("/bin/echo")
+    expect(field).to_have_value(sys.executable)
 ```
 
 Semantic ids of the dialog (from `studio/src/views/plugin_config/plugin_config_dialog.ui`):
 `plugin_config_caption` (the passive "Xyce path:" label), `plugin_config_path`
 (text box), `plugin_config_browse`, `plugin_config_error` (validation message,
 absent until validation fails), `plugin_config_cancel`, `plugin_config_ok`.
+
+`sys.executable` is the portable stand-in for an executable path, which the
+dialog accepts on every platform.
 
 ### Edit a text field and persist the value across launches (from `plugin_config_test.py`)
 
@@ -293,7 +225,7 @@ with tempfile.TemporaryDirectory() as config_root:
         app.get_by_id("main_plugin_settings").click()
         field = app.get_by_id("plugin_config_path")
         field.wait_for_exists()
-        field.fill("/bin/echo")
+        field.fill(sys.executable)
         app.get_by_id("plugin_config_ok").click()
         field.wait_for_gone()                  # dialog closed after acceptance
     # relaunch sharing the same configuration root
@@ -301,11 +233,12 @@ with tempfile.TemporaryDirectory() as config_root:
         app.get_by_id("main_plugin_settings").click()
         field = app.get_by_id("plugin_config_path")
         field.wait_for_exists()
-        expect(field).to_have_value("/bin/echo")
+        expect(field).to_have_value(sys.executable)
 ```
 
-Without the override each launch is fully isolated, so the dialog shows the
-path from the launch arguments (`--xyce`) instead of persisted state.
+Without the override the app falls back to the platform location, so the
+dialog shows the path from the launch arguments (`--xyce`) instead of
+persisted state.
 
 ### Assert a validation error without losing the dialog (from `plugin_config_test.py`)
 
@@ -313,7 +246,7 @@ A rejected accept keeps the dialog open; the error label appears only after
 the refusal, so wait for it and assert its name:
 
 ```python
-with TestSession(launch(args=["--xyce", "/bin/echo"]), self.id()) as app:
+with TestSession(launch(args=["--xyce", sys.executable]), self.id()) as app:
     app.get_by_id("main_plugin_settings").click()
     field = app.get_by_id("plugin_config_path")
     field.wait_for_exists()
@@ -331,7 +264,7 @@ Drive to the failing state first, then cancel, then reopen and compare
 against the configured value:
 
 ```python
-with TestSession(launch(args=["--xyce", "/bin/echo"]), self.id()) as app:
+with TestSession(launch(args=["--xyce", sys.executable]), self.id()) as app:
     app.get_by_id("main_plugin_settings").click()
     field = app.get_by_id("plugin_config_path")
     field.wait_for_exists()
@@ -343,27 +276,18 @@ with TestSession(launch(args=["--xyce", "/bin/echo"]), self.id()) as app:
     app.get_by_id("main_plugin_settings").click()
     field = app.get_by_id("plugin_config_path")
     field.wait_for_exists()
-    expect(field).to_have_value("/bin/echo")   # the rejected value was discarded
+    expect(field).to_have_value(sys.executable)   # the rejected value was discarded
     expect(app.get_by_id("plugin_config_error")).not_().to_exist()
 ```
 
 ### Run a simulation and read the live progress (from `simulation_output_test.py`)
 
-A fake `Xyce` script is the test double for the runner: point `--xyce` at it,
-give it a netlist, and press the run action. The console lines reach the output
-panel and the parsed state reaches the status bar.
+The portable `fake-xyce` helper stands in for the simulator: point `--xyce`
+at `ALBOR_FAKE_XYCE`, give it a netlist, and press the run action. The console
+lines reach the output panel and the parsed state reaches the status bar.
 
 ```python
-exe = Path(tmp) / "Xyce"
-exe.write_text(
-    "#!/bin/sh\n"
-    "echo '***** Percent complete: 40 %'\n"
-    "echo '***** Estimated time to completion: 12 sec.'\n"
-    "echo 'Netlist warning: parallel device count mismatch'\n"
-    "exec sleep 30\n"                      # keeps the run live for the assertions
-)
-os.chmod(exe, 0o755)
-with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_STDOUT": "***** Percent complete: 40 %|***** Estimated time to completion: 12 sec.|Netlist warning: parallel device count mismatch", "XYCE_FAKE_SLEEP_MS": "30000"}), self.id()) as app:
     expect(app.get_by_id("main_output")).to_have_state("disabled")
     app.get_by_id("main_run").click()
     progress = app.get_by_id("main_progress")
@@ -376,9 +300,8 @@ with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), s
     progress.wait_for_gone()                   # the live readout folds away on finish
 ```
 
-- End the script with `exec sleep <n>` rather than `sleep <n>`: a shell that
-  stays alive around a child `sleep` leaves that child holding the pipes, so a
-  cancel waits for it instead of tearing the run down.
+- `XYCE_FAKE_SLEEP_MS` keeps the run live; the helper sleeps in-process, so a
+  cancel tears it down instead of waiting for a child.
 - `main_progress` is the status readout, and `main_progress_bar` is the bar,
   both absent while no run is live.
 - The bar is determinate once Xyce reports a percentage and `indeterminate`
@@ -399,7 +322,7 @@ Closing the panel keeps the log in the shell; the toolbar output action reveals
 it again:
 
 ```python
-with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_STDOUT": "*** Running Xyce simulation ***|Simulation completed."}), self.id()) as app:
     app.get_by_id("main_run").click()
     log = app.get_by_id("output_log")
     log.wait_for_exists()
@@ -416,7 +339,7 @@ The path field is the dialog's first control, so typing goes straight into it
 without a click:
 
 ```python
-with TestSession(launch(args=["--xyce", "/bin/echo"]), self.id()) as app:
+with TestSession(launch(args=["--xyce", sys.executable]), self.id()) as app:
     app.get_by_id("main_plugin_settings").click()
     field = app.get_by_id("plugin_config_path")
     field.wait_for_exists()
@@ -486,12 +409,9 @@ run:
 
 ```python
 with tempfile.TemporaryDirectory() as tmp:
-    exe = Path(tmp) / "Xyce"
-    exe.write_text("#!/bin/sh\nDIR=$(dirname \"$1\")\ncat > \"$DIR/netlist.cir.csv\" <<'EOF'\nTIME,V(1)\n0,0\n1,1\nEOF\necho 'Simulation completed.'\n")
-    os.chmod(exe, 0o755)
     netlist = Path(tmp) / "tran.cir"
     netlist.write_text("R1 1 0 1k\n.TRAN 1m 10m\n.PRINT TRAN FORMAT=CSV FILE=requested.csv V(1)\n.END\n")
-    with TestSession(launch(args=["--xyce", str(exe), "--netlist", str(netlist)]), self.id()) as app:
+    with TestSession(launch(args=["--xyce", os.environ["ALBOR_FAKE_XYCE"], "--netlist", str(netlist)], env={"XYCE_FAKE_CSV": "TIME,V(1)|0,0|1,1", "XYCE_FAKE_STDOUT": "Simulation completed."}), self.id()) as app:
         app.get_by_id("main_run").click()
         chart = app.get_by_id("charts_view")
         chart.wait_for_exists()
@@ -610,29 +530,14 @@ with TestSession(launch(args=["--dataset", str(dataset)]), self.id()) as app:
   `with TestSession(launch(...), self.id()) as app:`; a test never holds the
   application outside the block, and a relaunch uses a second block.
 - Test methods must be self-contained: no helper functions and no shared
-  utilities between tests; test doubles (fake processes, fake transports) are
-  the only shared objects, mirroring the harness unit tests in the Albor
-  checkout.
-- Wait with explicit timeouts instead of sleeping; `expect(...)`,
-  `wait_for_exists`/`wait_for_gone` and `wait_for_condition` poll
-  automatically.
-- Never cache element handles across steps; resolve, act, then resolve again.
-- The harness owns its own unit tests under `tests/automation` in the Albor
-  checkout; this repository does not duplicate them.
+  utilities between tests; the `fake-xyce` helper is the only shared test
+  double.
+- Run one test while developing and the full suite once the work is done.
 - A scenario that needs a run uses `os.environ["ALBOR_FAKE_XYCE"]` and the
   `XYCE_FAKE_*` variables; never write a platform-specific shell script.
-- Tests must not perform any real network I/O; the local socket or named pipe
-  against the embedded automation host is the only allowed endpoint.
-
-## Failure artifacts
-
-When a scenario fails, the session captures before closing the application:
-
-- `screenshot.png` — the window image (best effort, never masks the failure)
-- `tree.txt` — the raw semantic tree dump
-- `descriptor.json` — the automation host descriptor (endpoint and token paths)
-- `stdout.txt` / `stderr.txt` — the captured process output, which includes
-  the `albor automation: serving <path>/host.json` line
-
-The artifacts land in `$ALBOR_TEST_ARTIFACTS/<test id>` (default
-`artifacts/`), one directory per test method.
+- Native panels and context menus are not reachable by automation; use the
+  startup overrides and the semantic actions the views expose instead.
+- Tests must not perform any real network I/O; the embedded automation host is
+  the only allowed endpoint.
+- Do not document the harness API here. It is owned by Albor; update
+  `tools/automation-harness` and its `docs/automation.md` upstream instead.
