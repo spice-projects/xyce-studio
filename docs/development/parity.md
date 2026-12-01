@@ -9,7 +9,7 @@ executable cutover (7.3) and the retirement of `slint/` (7.4).
 
 ## Scope and method
 
-The audit covers the four areas the migration plan names — netlist editing,
+The audit covers the four areas the migration set out to verify — netlist editing,
 every simulation type, chart interactions and dialog results — plus the
 surfaces around them (toolbar, document strip, output panel, CLI, KiCad plugin
 mode).

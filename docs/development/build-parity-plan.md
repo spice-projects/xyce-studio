@@ -188,7 +188,6 @@ vcpkg once the triplets read it (Phase 4).
 - [x] `STYLE-GUIDE.md` — C++20
 - [x] `README.md` — C++20, CMake 3.28
 - [x] `docs/development/building.md` — C++20, CMake 3.28
-- [x] `MIGRATION_PLAN.md` — the "Pure C++23" annotation
 - [x] `core/CMakeLists.txt` — the header comment
 - [x] `.github/workflows/default.yaml` — the "the preset is c++23" comments
       *(historical — file replaced by the three platform workflows)*
@@ -328,8 +327,8 @@ reproduces today's behaviour (the `debug` preset disables the studio frontend, s
 studio tests must be off) without the preset stating it.
 
 - [x] Rename the four options
-- [x] Update every reference: `CMakePresets.json`, `MIGRATION_PLAN.md` §3.4/3.5, and any
-      documentation that names them
+- [x] Update every reference: `CMakePresets.json` and any documentation that
+      names them
 - [x] Do not keep compatibility aliases; this is a private tree
 
 ### 5.2 Renderer selection
