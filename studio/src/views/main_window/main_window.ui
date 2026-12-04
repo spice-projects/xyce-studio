@@ -1,0 +1,384 @@
+// the shell of the Albor frontend; the native charts view is inserted at window creation
+component MainWindow {
+    // toolbar actions the presenter drives
+    signal open_clicked();
+    signal save_clicked();
+    signal plugin_settings_clicked();
+    // the configure action opens the simulation parameters dialog
+    signal configure_simulation_clicked();
+    // the options action opens the .OPTIONS editor
+    signal options_clicked();
+    // the run action starts the simulation and becomes the stop action while it runs
+    signal run_clicked();
+    // the exit action closes the shell window
+    signal exit_clicked();
+    // the output action reveals the simulation output panel again
+    signal output_clicked();
+
+    // raised while the user edits the netlist text, which marks the netlist dirty
+    signal netlist_edited();
+    // the user closed the output panel
+    signal output_close_clicked();
+    // the user copied the selection or the whole output log
+    signal output_copy_clicked();
+
+    // the netlist text the editor edits, fed back to the host on every edit
+    inout property<string> netlist_text: "";
+    // whether the editor refuses edits, which the connected KiCad slice drives
+    in property<bool> netlist_read_only: false;
+    // the styled ranges over the netlist, one per highlighted token
+    in property<vector<TextDecoration>> netlist_decorations: [];
+    // the toolbar enablement, which the action states refresh
+    in property<bool> open_enabled: true;
+    in property<bool> save_enabled: false;
+    // the run action only lights up when a netlist is loaded
+    in property<bool> run_enabled: false;
+    // the configure action needs a netlist to describe an analysis
+    in property<bool> configure_enabled: false;
+    // whether a simulation is live, which swaps the run action for the stop action
+    in property<bool> simulation_running: false;
+    // the one line status the shell reports
+    in property<string> status: "Ready";
+    // whether the waveform panel replaces the netlist editor in the body
+    in property<bool> charts_visible: false;
+    // whether the active dataset presents its Fourier results table instead of the charts
+    in property<bool> fourier_visible: false;
+
+    // the simulation output panel holds the live console log of the running or
+    // finished simulation; the panel remounts on every show and the host owns
+    // its content through the properties below
+    in property<bool> output_visible: false;
+    // whether the toolbar output action can reveal a log the shell still holds
+    in property<bool> output_available: false;
+    // the whole log as one string, one line per row
+    in property<string> output_text: "";
+    // the styled ranges over the log, one per warning or error line
+    in property<vector<TextDecoration>> output_decorations: [];
+    // the warning badge text and visibility, which the header shows when the log carries one
+    in property<string> output_warning_text: "";
+    in property<bool> output_warning_visible: false;
+    // the error badge text and visibility, which the header shows when the log carries one
+    in property<string> output_error_text: "";
+    in property<bool> output_error_visible: false;
+
+    // the live run progress the status bar shows while a simulation is live
+    in property<bool> progress_visible: false;
+    // whether Xyce reported a completion percentage, which makes the bar determinate
+    in property<bool> progress_determinate: false;
+    // the completion fraction the determinate bar fills to
+    in property<float> progress_value: 0.0;
+    // the phase, percentage, estimate and counts folded into one run
+    in property<string> progress_text: "";
+
+    Column {
+        spacing: 0px;
+
+        ToolBar {
+            padding: 12px;
+            spacing: 6px;
+            corner_radius: 0px;
+            vertical_align: Align.start;
+
+            // icon-only actions announce their tooltip, which is their accessible name
+            Button {
+                id: main_open;
+                tooltip: "Open";
+                icon: @image("icons/directory_open_48.png");
+                icon_size: 20px;
+                disabled: !open_enabled;
+                on_clicked: {
+                    open_clicked();
+                }
+            }
+
+            Button {
+                id: main_save;
+                tooltip: "Save";
+                icon: @image("icons/save_48.png");
+                icon_size: 20px;
+                disabled: !save_enabled;
+                on_clicked: {
+                    save_clicked();
+                }
+            }
+
+            Button {
+                id: main_output;
+                tooltip: "Sim Output";
+                icon: @image("icons/sim_command_48.png");
+                icon_size: 20px;
+                disabled: !output_available;
+                on_clicked: {
+                    output_clicked();
+                }
+            }
+
+            // the run action is replaced by the stop action while a simulation
+            // lives, which also swaps the icon the plate draws
+            if !simulation_running {
+                Button {
+                    id: main_run;
+                    text: "Run";
+                    tooltip: "Run";
+                    icon: @image("icons/sim_run_48.png");
+                    icon_size: 20px;
+                    disabled: !run_enabled;
+                    on_clicked: {
+                        run_clicked();
+                    }
+                }
+            }
+
+            if simulation_running {
+                Button {
+                    id: main_run;
+                    text: "Stop";
+                    tooltip: "Stop";
+                    icon: @image("icons/cancel_48.png");
+                    icon_size: 20px;
+                    on_clicked: {
+                        run_clicked();
+                    }
+                }
+            }
+
+            Button {
+                id: main_configure;
+                tooltip: "Simulation Parameters";
+                icon: @image("icons/sim_tune_48.png");
+                icon_size: 20px;
+                disabled: !configure_enabled;
+                on_clicked: {
+                    configure_simulation_clicked();
+                }
+            }
+
+            Button {
+                id: main_options;
+                tooltip: "Options";
+                icon: @image("icons/options_generic_48.png");
+                icon_size: 20px;
+                disabled: !configure_enabled;
+                on_clicked: {
+                    options_clicked();
+                }
+            }
+
+            Button {
+                id: main_plugin_settings;
+                tooltip: "Plugin Settings";
+                icon: @image("icons/preference_48.png");
+                icon_size: 20px;
+                on_clicked: {
+                    plugin_settings_clicked();
+                }
+            }
+
+            Button {
+                id: main_exit;
+                tooltip: "Exit";
+                icon: @image("icons/exit_48.png");
+                icon_size: 20px;
+                on_clicked: {
+                    exit_clicked();
+                }
+            }
+        }
+
+        // the document strip selects the netlist or one of the open output datasets
+        Panel {
+            id: document_tabs_host;
+            padding: 0px;
+            spacing: 0px;
+            corner_radius: 0px;
+            vertical_align: Align.start;
+        }
+
+        // the body stacks the editor and the charts host, so switching tabs never
+        // unmounts the editor and its caret, scroll and undo history survive
+        Stack {
+            vertical_align: Align.stretch;
+
+            TextField {
+                id: netlist_editor;
+                visible: !charts_visible;
+                multiline: true;
+                value: netlist_text;
+                read_only: netlist_read_only;
+                decorations: netlist_decorations;
+                font_family: "JetBrains Mono";
+                font_size: 13px;
+                horizontal_align: Align.stretch;
+                vertical_align: Align.stretch;
+                on_changed: {
+                    netlist_text = value;
+                    netlist_edited();
+                }
+            }
+
+            // the host the native charts view is inserted into at window creation
+            Panel {
+                id: charts_host;
+                visible: charts_visible && !fourier_visible;
+                padding: 0px;
+                spacing: 0px;
+                corner_radius: 0px;
+                vertical_align: Align.stretch;
+            }
+
+            // the host the native Fourier results table is inserted into at window creation
+            Panel {
+                id: fourier_results_host;
+                visible: charts_visible && fourier_visible;
+                padding: 0px;
+                spacing: 0px;
+                corner_radius: 0px;
+                vertical_align: Align.stretch;
+            }
+        }
+
+        if output_visible {
+            Panel {
+                id: output_panel;
+                padding: 0px;
+                spacing: 0px;
+                corner_radius: 0px;
+                vertical_align: Align.start;
+
+                Padding {
+                    padding: 8px;
+
+                    Row {
+                        spacing: 8px;
+
+                        Label {
+                            id: output_title;
+                            text: "Simulation Output";
+                            font_size: 13px;
+                            vertical_align: Align.center;
+                        }
+
+                        // the warning badge carries the reported count in the warning amber
+                        Label {
+                            id: output_warning_badge;
+                            text: output_warning_text;
+                            visible: output_warning_visible;
+                            foreground: #d9a441;
+                            vertical_align: Align.center;
+                        }
+
+                        // the error badge carries the reported count in the error red
+                        Label {
+                            id: output_error_badge;
+                            text: output_error_text;
+                            visible: output_error_visible;
+                            foreground: #e05b4b;
+                            vertical_align: Align.center;
+                        }
+
+                        // the stretch spacer pushes the actions to the far end
+                        Label {
+                            horizontal_align: Align.stretch;
+                        }
+
+                        Button {
+                            id: output_copy;
+                            text: "Copy";
+                            on_clicked: {
+                                output_copy_clicked();
+                            }
+                        }
+
+                        Button {
+                            id: output_close;
+                            icon: @image("icons/cancel_16.png");
+                            icon_size: 12px;
+                            on_clicked: {
+                                output_close_clicked();
+                            }
+                        }
+                    }
+                }
+
+                SizedBox {
+                    height: 152px;
+
+                    TextField {
+                        id: output_log;
+                        multiline: true;
+                        read_only: true;
+                        follow_end: true;
+                        value: output_text;
+                        decorations: output_decorations;
+                        font_family: "JetBrains Mono";
+                        font_size: 13px;
+                        content_align: Align.start;
+                    }
+                }
+            }
+        }
+
+        Panel {
+            padding: 4px;
+            corner_radius: 0px;
+            vertical_align: Align.start;
+
+            Row {
+                spacing: 12px;
+
+                Label {
+                    text: " ";
+                    vertical_align: Align.start;
+                    font_size: 10px;
+                }
+
+                Label {
+                    id: main_status;
+                    text: status;
+                    vertical_align: Align.start;
+                    font_size: 10px;
+                }
+
+                // the stretch spacer pushes the run progress to the far end
+                Label {
+                    horizontal_align: Align.stretch;
+                }
+
+                if progress_visible {
+                    Row {
+                        spacing: 8px;
+                        vertical_align: Align.center;
+
+                        SizedBox {
+                            width: 200px;
+
+                            ProgressBar {
+                                id: main_progress_bar;
+                                indeterminate: !progress_determinate;
+                                value: progress_value;
+                                vertical_align: Align.center;
+                            }
+                        }
+
+                        SizedBox {
+                            width: 200px;
+
+                            Label {
+                                id: main_progress;
+                                text: progress_text;
+                                vertical_align: Align.center;
+                                font_size: 10px;
+                            }
+                        }
+
+                        Label {
+                            text: " ";
+                            vertical_align: Align.end;
+                            font_size: 10px;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

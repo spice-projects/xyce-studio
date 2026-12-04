@@ -28,11 +28,16 @@ namespace
     std::vector<double> extract_data(AnyExpression& expr) {
         return std::visit(
             [](auto&& e) -> std::vector<double> {
+                // sample span of the current alternative
                 auto span = e.data();
+                // value type carried by the span
                 using T = typename std::remove_reference_t<decltype(span)>::value_type;
+                // copy the samples of a real expression
                 if constexpr (std::is_same_v<T, double>)
                     return {span.begin(), span.end()};
-                return {};
+                // a complex expression carries no real samples
+                if constexpr (!std::is_same_v<T, double>)
+                    return {};
             },
             expr);
     }
@@ -40,11 +45,16 @@ namespace
     std::vector<std::complex<double>> extract_complex_data(AnyExpression& expr) {
         return std::visit(
             [](auto&& e) -> std::vector<std::complex<double>> {
+                // sample span of the current alternative
                 auto span = e.data();
+                // value type carried by the span
                 using T = typename std::remove_reference_t<decltype(span)>::value_type;
+                // copy the samples of a complex expression
                 if constexpr (std::is_same_v<T, std::complex<double>>)
                     return {span.begin(), span.end()};
-                return {};
+                // a real expression carries no complex samples
+                if constexpr (!std::is_same_v<T, std::complex<double>>)
+                    return {};
             },
             expr);
     }
@@ -613,8 +623,7 @@ TEST(ExpressionManagerChecks, compound_reevaluation_without_name_returns_same_ex
 }
 
 TEST(ExpressionManagerChecks, compound_reevaluation_after_context_loss_keeps_requested_text_as_name) {
-    // arrange: a fresh manager like after a simulation re-run, the chart
-    // re-resolves the plotted series name against it
+    // arrange
     const std::string compound = "I(XU301:X1:X1:E1)-I(XU301:X1:X1:C3)";
     std::vector<AnyExpression> expressions;
     expressions.emplace_back(make_real_expression("time", {0.0, 1.0, 2.0}, "s"));

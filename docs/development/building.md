@@ -6,7 +6,7 @@ application, everything you need is in the
 
 ## Prerequisites
 
-- C++23-capable compiler and CMake 3.25+
+- C++20-capable compiler and CMake 3.28+
 - [vcpkg](https://vcpkg.io) for dependencies (see `vcpkg.json`)
 - [ccache](https://ccache.dev) (recommended — enabled by the build
   presets)
@@ -18,11 +18,30 @@ cmake --preset debug
 cmake --build --preset debug
 ```
 
-Presets available in `CMakePresets.json`: `debug`, `release`, `profile`.
-The built binary lands in `.build-debug/` (debug preset).
+Four presets remain in `CMakePresets.json`:
+
+- `debug` — local development against the sibling `../albor` checkout via
+  `ALBOR_LOCAL_SOURCE_DIR`; Debug build of the app plus the single unit test
+  suite (`xyce-studio-tests`), with the automation host embedded.
+  Binary: `.build-debug/xyce-studio`.
+- `release` — clean-checkout release build using the vendored Albor port via
+  `VCPKG_MANIFEST_FEATURES=albor-package`; Release build of the app with no tests
+  and no automation host, and it runs the `link-boundary` check. Binary:
+  `.build-release/xyce-studio`.
+- `coverage` — CI coverage build using the vendored port; Debug with
+  instrumentation.
+- `asan` — CI sanitizer build using the vendored port.
+
+Albor is not published in the vcpkg registry. Its latest GitHub release is
+`v0.0.1`, which predates the application icon and identity API; the overlay port
+vendored in `.ports/albor` pins the main commit
+`b2ac888ece7e9ae07ad98b27422d93f2fcab8ab2` (version 0.0.1, port-version 6).
+`.ports` is the single overlay directory. Local development still uses the
+sibling `../albor` checkout via `ALBOR_LOCAL_SOURCE_DIR`, but the root
+`CMakeLists.txt` no longer adds that checkout's port to `VCPKG_OVERLAY_PORTS`.
 
 The vcpkg binary cache (`.vcpkg-cache/`) and ccache speed up rebuilds;
-first configuration downloads and builds dependencies (Slint, protobuf,
+first configuration downloads and builds dependencies (Albor, protobuf,
 NNG, spdlog, pocketfft, GoogleTest).
 
 ## Run the application
@@ -33,19 +52,39 @@ The binary runs in two modes:
   simulation output files through the file dialog.
 - **KiCad plugin mode**: launched by KiCad over IPC using the
   `KICAD_API_SOCKET` and `KICAD_API_TOKEN` environment variables; the
-  plugin entrypoint metadata lives in `src/plugin.json`.
+  plugin entrypoint metadata is the `plugin.json` packaged with the build.
+
+## Application icon and identity
+
+The build embeds the window icon sizes and the reverse-DNS identity
+`com.github.spice-projects.xyce-studio`, and the composition root applies them
+before the first window. A window that names no icon inherits that set.
+
+Packaging still owns the launcher and file icons. Windows compiles
+`studio/assets/app.rc`, so Explorer and the file properties show
+`studio/assets/xyce-studio.ico`. A macOS distribution needs an application
+bundle with `CFBundleIconFile` and a matching `CFBundleIdentifier`, and a Linux
+distribution needs `share/applications/com.github.spice-projects.xyce-studio.desktop`
+plus the hicolor PNGs beside it.
 
 ## UI integration tests
 
-UI tests drive the real debug build through the `slint_automation`
-framework and live in `tests_ui/`:
+UI tests drive the real debug build through the Albor automation harness
+(`tools/automation-harness` in the Albor checkout) and live in `tests_studio/`:
 
 ```bash
-.venv/bin/python -m unittest discover -s tests_ui -p "*_test.py"
+.venv/bin/python tests_studio/run.py
 ```
 
-The KiCad plugin mode scenario requires `pynng`
-(`pip install pynng`); it simulates the KiCad API server in-process.
+The runner finds the sibling `../albor` checkout; pass `--harness` or set
+`ALBOR_HARNESS_DIR` to use another checkout, and `--app` to drive another
+executable. A single scenario runs with
+`.venv/bin/python tests_studio/run.py tests_studio.<module>.<Class>.<test_name>`.
+
+Scenarios that need a simulated run launch the portable `fake-xyce` helper,
+which the debug preset builds beside the test binary; the KiCad plugin mode
+scenario requires `pynng` (`pip install pynng`) and the chart scenarios use
+Pillow (`pip install pillow`) to compare captured frames.
 
 ## Build the KiCad plugin package
 

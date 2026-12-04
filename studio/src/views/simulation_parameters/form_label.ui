@@ -1,0 +1,16 @@
+// the fixed caption column every form grid shares
+
+component FormLabel {
+    // the caption the row shows
+    in property<string> text: "";
+    in property<float> min_width: 200px;
+
+    SizedBox {
+        min_width: min_width;
+
+        Label {
+            font_size: 13px;
+            text: text;
+        }
+    }
+}

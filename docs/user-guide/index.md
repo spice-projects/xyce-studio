@@ -11,8 +11,8 @@ Xyce Studio can be used in two ways:
   The netlist is extracted from your schematic automatically, so you can go
   from schematic to simulation results without leaving KiCad.
 - **As a standalone application** — open Xyce netlist files (`.cir`) or
-  simulation output files (`.raw`, `.prn`, `.csv`, `.csd`, `.dat`) directly,
-  edit them, and run simulations on your own schedule.
+  simulation output files (`.raw`, `.prn`, `.csv`, `.csd`, `.dat`, `.s2p`)
+  directly, edit them, and run simulations on your own schedule.
 
 Both modes share the same window layout, dialogs, and plotting tools, so
 everything in this guide applies to both unless explicitly noted.
@@ -35,6 +35,7 @@ everything in this guide applies to both unless explicitly noted.
 5. [The `.PLOT` Directive](plot-directive.md) — declare the default charts of a run
 6. [Simulation Output Files](output-files.md)
 7. [Viewing Results](charts.md)
+   - [Smith charts and Touchstone files](charts.md#smith-charts-and-touchstone-files)
 8. [Troubleshooting](troubleshooting.md)
 
 ## A typical workflow
