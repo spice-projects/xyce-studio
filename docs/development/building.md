@@ -35,7 +35,7 @@ Four presets remain in `CMakePresets.json`:
 Albor is not published in the vcpkg registry. Its latest GitHub release is
 `v0.0.1`, which predates the application icon and identity API; the overlay port
 vendored in `.ports/albor` pins the main commit
-`073cc8d6a397def3d5112651c6bfd60d061539af` (version 0.0.1, port-version 2).
+`b2ac888ece7e9ae07ad98b27422d93f2fcab8ab2` (version 0.0.1, port-version 6).
 `.ports` is the single overlay directory. Local development still uses the
 sibling `../albor` checkout via `ALBOR_LOCAL_SOURCE_DIR`, but the root
 `CMakeLists.txt` no longer adds that checkout's port to `VCPKG_OVERLAY_PORTS`.
