@@ -310,15 +310,8 @@ void studio::AlborStepToolDialogView::close() {
     // a dialog that is already closed has nothing to release
     if (!m_handle.valid())
         return;
-    // ask the application to close the window
+    // ask the application to close the window, which clears the borrowed state after teardown
     (void)m_app->request_close(m_handle);
-    // the borrowed facade dies with the window
-    m_handle = {};
-    m_root = nullptr;
-    m_rows = nullptr;
-    m_count = nullptr;
-    m_boxes.clear();
-    m_accepted = nullptr;
 }
 
 bool studio::AlborStepToolDialogView::is_open() const { return m_handle.valid(); }
@@ -330,6 +323,7 @@ void studio::AlborStepToolDialogView::on_window_closed(const albor::WindowHandle
     // the facade and the rows die with the window
     m_handle = {};
     m_root = nullptr;
+    m_theme.reset();
     m_rows = nullptr;
     m_count = nullptr;
     m_boxes.clear();

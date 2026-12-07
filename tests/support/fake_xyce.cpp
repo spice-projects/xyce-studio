@@ -42,7 +42,8 @@ namespace
         // a malformed value keeps the fallback rather than failing the run
         try {
             return std::stoi(*value);
-        } catch (const std::exception&) {
+        }
+        catch (const std::exception&) {
             return fallback;
         }
     }
@@ -103,7 +104,8 @@ int main(int argc, char** argv) {
         const bool matched = read_netlist(netlist).find(*when) != std::string::npos;
         if (const std::optional<std::string> selected = environment(matched ? "XYCE_FAKE_CSV_WHEN_MATCH" : "XYCE_FAKE_CSV"); selected.has_value())
             table = expand_lines(*selected);
-    } else if (const std::optional<std::string> selected = environment("XYCE_FAKE_CSV"); selected.has_value()) {
+    }
+    else if (const std::optional<std::string> selected = environment("XYCE_FAKE_CSV"); selected.has_value()) {
         table = expand_lines(*selected);
     }
     // a run that produces results writes the table beside the copied netlist

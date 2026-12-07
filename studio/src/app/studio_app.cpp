@@ -63,12 +63,14 @@ int studio::StudioApp::run() {
     // the automation harness ends the run by creating the file it named
     albor::TimerHandle stop_timer = 0;
     if (!m_stop_file.empty())
-        stop_timer = m_application.timers().schedule_repeating([this] {
-            // a stop file ends the loop after the current frame
-            std::error_code error;
-            if (std::filesystem::exists(m_stop_file, error))
-                m_application.quit();
-        }, std::chrono::milliseconds(100));
+        stop_timer = m_application.timers().schedule_repeating(
+            [this] {
+                // a stop file ends the loop after the current frame
+                std::error_code error;
+                if (std::filesystem::exists(m_stop_file, error))
+                    m_application.quit();
+            },
+            std::chrono::milliseconds(100));
     // block until the last window closes
     const int exit_code = m_application.run();
     // the timer must not outlive the run it ends

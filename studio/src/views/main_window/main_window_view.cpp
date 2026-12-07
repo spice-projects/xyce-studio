@@ -10,6 +10,7 @@
 #include "albor/core/color_scheme.h"
 #include "albor/core/paint.h"
 #include "albor/ui/ui_node.h"
+#include "albor/widgets/button.h"
 #include "albor/widgets/text_field.h"
 #include "albor/widgets/theme_controller.h"
 #include "albor/window/window.h"
@@ -218,11 +219,18 @@ bool studio::MainWindowView::create() {
     if (m_theme != nullptr)
         m_theme->set_scheme_changed_handler([this](const albor::ColorScheme scheme) {
             schedule_netlist_highlight();
+            // the toolbar icons follow the same scheme
+            apply_toolbar_icons(scheme == albor::ColorScheme::Dark);
             // the document strip follows the same scheme
             set_document_tabs_palette(chart_palette(scheme == albor::ColorScheme::Dark));
             if (m_on_scheme_changed)
                 m_on_scheme_changed(scheme == albor::ColorScheme::Dark);
         });
+    // the toolbar actions carry the icon variant the opening scheme selects
+    register_toolbar_icons();
+    // a themed shell applies the scheme its controller installed
+    if (m_theme != nullptr)
+        apply_toolbar_icons(m_theme->scheme() == albor::ColorScheme::Dark);
     // create the native views and insert them into the hosts the shell always carries
     if (albor::WindowStage* stage = m_app->stage(m_handle)) {
         // the document strip sits between the toolbar and the body
@@ -319,6 +327,10 @@ void studio::MainWindowView::on_window_closed(albor::WindowHandle handle) {
     // ignore windows this view does not own
     if (!(handle == m_handle))
         return;
+    // the toolbar buttons die with the facade, so their cached handles drop first
+    m_toolbar_icons.clear();
+    // the theme bindings die with the tree, which the appearance route must not reach
+    m_theme.reset();
     // the facade dies with the window, which the ui setters must not touch
     m_root = nullptr;
     // the charts view dies with the tree
@@ -577,6 +589,46 @@ void studio::MainWindowView::schedule_netlist_highlight() {
         return;
     m_netlist_highlight_scheduled = true;
     m_app->post([this] { rebuild_netlist_highlight(); }, m_lifetime.token());
+}
+
+void studio::MainWindowView::register_toolbar_icons() {
+    // a shell without its generated facade has no toolbar to register
+    if (m_root == nullptr)
+        return;
+    // a second registration rebuilds the set instead of keeping stale handles
+    m_toolbar_icons.clear();
+    // every action pairs its stable id with the dark variant the facade embeds
+    const std::pair<std::string_view, std::shared_ptr<const albor::ImageResource>> icons[] = {
+        {"main_open", m_root->open_icon_dark()}, {"main_save", m_root->save_icon_dark()}, {"main_output", m_root->output_icon_dark()}, {"main_configure", m_root->configure_icon_dark()}, {"main_plugin_settings", m_root->plugin_settings_icon_dark()}, {"main_exit", m_root->exit_icon_dark()},
+    };
+    // the scheme-aware set follows the toolbar order
+    for (const auto& [id, dark] : icons)
+        register_toolbar_icon(id, dark);
+}
+
+void studio::MainWindowView::register_toolbar_icon(const std::string_view id, std::shared_ptr<const albor::ImageResource> dark) {
+    // a re-registered action replaces the handle its previous subtree owned
+    std::erase_if(m_toolbar_icons, [id](const ToolbarIcon& icon) { return icon.id == id; });
+    // a missing facade or button has no icon to register
+    if (m_root == nullptr)
+        return;
+    albor::Button* button = dynamic_cast<albor::Button*>(find_node(*m_root, id));
+    if (button == nullptr)
+        return;
+    // the icon the button was built with is the light variant
+    m_toolbar_icons.push_back(ToolbarIcon{.id = id, .button = button, .light = button->icon(), .dark = std::move(dark)});
+}
+
+void studio::MainWindowView::apply_toolbar_icons(const bool dark) {
+    // a shell without its generated facade has no toolbar to repaint
+    if (m_root == nullptr)
+        return;
+    // the conditional run and stop actions read the scheme-selected image when they rebuild
+    m_root->set_run_icon(dark ? m_root->run_icon_dark() : m_root->run_icon_light());
+    m_root->set_stop_icon(dark ? m_root->stop_icon_dark() : m_root->stop_icon_light());
+    // every registered static action carries the variant the scheme selects
+    for (const ToolbarIcon& icon : m_toolbar_icons)
+        icon.button->set_icon(dark ? icon.dark : icon.light);
 }
 
 void studio::MainWindowView::copy_output() {
