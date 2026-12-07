@@ -3,8 +3,10 @@
 #include <string_view>
 #include <vector>
 
+// clang-format off
 #include <windows.h>
 #include <shellapi.h>
+// clang-format on
 
 #include "app/run_application.h"
 

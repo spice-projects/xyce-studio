@@ -37,6 +37,7 @@ environment; the harness only supplies the session.
 | `--xyce <path>` | overrides the configured Xyce executable for the launch |
 | `XYCE_STUDIO_SCHEMATIC=<path>` | exports this schematic netlist into the plugin shell (automation builds) |
 | `XYCE_STUDIO_SAVE_PATH=<path>` | supplies the destination the native save panel cannot be driven to (automation builds) |
+| `XYCE_STUDIO_APPEARANCE=dark` / `light` | forces the theme scheme at window creation, so appearance scenarios run without changing the desktop (automation builds) |
 | `XDG_CONFIG_HOME=<dir>` | isolates or shares the persisted configuration across launches; the app checks it first on every platform |
 | `TMPDIR` / `TEMP` / `TMP` | selects the root the private run directories land in |
 
@@ -99,13 +100,41 @@ with tempfile.TemporaryDirectory() as scratch:
 - The open panel is native too; scenarios reach the open dispatch through
   `--netlist`, which the presenter treats identically.
 - Semantic ids of the shell (from `studio/src/views/main_window/main_window.ui`):
-  `main_open`, `main_save`, `main_output` (reveals the simulation log),
-  `main_run` (reads `Run` or `Stop`), `main_configure` (opens the simulation
-  parameters dialog), `main_plugin_settings`, `main_exit` (toolbar; the
-  icon-only actions announce their tooltip as their name), `netlist_editor`
-  (multiline text field), `main_status` (status row), `main_progress` (status
+  `main_toolbar` (the action row), `main_open`, `main_save`, `main_output`
+  (reveals the simulation log), `main_run` (reads `Run` or `Stop`),
+  `main_configure` (opens the simulation parameters dialog),
+  `main_plugin_settings`, `main_exit` (toolbar; the icon-only actions announce
+  their tooltip as their name), `netlist_editor` (multiline text field),
+  `main_status` (status row), `main_progress` (status
   run readout), `main_progress_bar` (the run bar; `indeterminate` while no
   percentage is reported), absent while no run is live.
+
+### Check the toolbar icons in both schemes (from `toolbar_test.py`)
+
+The automation build accepts `XYCE_STUDIO_APPEARANCE=light|dark`, which forces
+the theme scheme at window creation. Launch once per scheme with a netlist so
+the Open and Configure actions are enabled, capture the frame, and crop the
+central 20×20 icon square using the `main_toolbar` and button bounds. Assert
+the plate luminance bounds the scheme selects and the WCAG contrast between the
+glyph and the plate:
+
+```python
+with TestSession(launch(args=["--netlist", str(netlist)], env={"XYCE_STUDIO_APPEARANCE": scheme}), self.id()) as app:
+    image = Image.open(io.BytesIO(app.client().screenshot())).convert("RGB")
+    toolbar = app.get_by_id("main_toolbar").bounds()
+    scale = image.width / toolbar["width"]
+    button = app.get_by_id("main_open").bounds()
+    center_x = (button["x"] + button["width"] / 2.0) * scale
+    center_y = (button["y"] + button["height"] / 2.0) * scale
+    half = 10.0 * scale
+    crop = image.crop((round(center_x - half), round(center_y - half), round(center_x + half), round(center_y + half)))
+```
+
+- The override is compiled into automation builds only; release builds keep
+  following the system appearance.
+- The forced launch covers the scheme the theme installs at creation. The live
+  appearance path is not driven by the harness, so a live system toggle is
+  verified manually.
 
 ### Edit the simulation parameters (from `simulation_parameters_test.py`)
 

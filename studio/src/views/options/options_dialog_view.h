@@ -81,7 +81,7 @@ namespace studio
         albor::OptionsDialog* m_root = nullptr;
 
         // the theme bindings installed over the dialog tree
-        std::unique_ptr<albor::ThemeController> m_theme;
+        std::shared_ptr<albor::ThemeController> m_theme;
 
         // the binding engine the host-built cards borrow
         albor::BindingEngine* m_engine = nullptr;

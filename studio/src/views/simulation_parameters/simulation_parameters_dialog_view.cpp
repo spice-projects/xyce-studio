@@ -1285,6 +1285,23 @@ studio::AlborSimulationParametersDialogView::AlborSimulationParametersDialogView
 
 studio::AlborSimulationParametersDialogView::~AlborSimulationParametersDialogView() = default;
 
+void studio::AlborSimulationParametersDialogView::apply_sidebar_inks() {
+    // a dialog without a theme or facade has no sidebar ink to resolve
+    if (m_theme == nullptr || m_root == nullptr)
+        return;
+    // the normal state is the ink every idle row reads with
+    const albor::Palette& palette = m_theme->theme().palette();
+    const std::size_t normal = albor::state_index(albor::ControlState::Normal);
+    m_root->set_sidebar_label_color(palette.tab_label[normal]);
+    // a filled selection pair carries its own ink, while a preset without a row keeps the indicator ink
+    const bool row = palette.tab_selection_plate[normal].alpha > 0.0f && palette.tab_selection_label[normal].alpha > 0.0f;
+    m_root->set_sidebar_selected_label_color(row ? palette.tab_selection_label[normal] : palette.tab_label_selected[normal]);
+    // the source list plate is the strip plate, which the dialog backs to the window edge
+    m_root->set_sidebar_background(palette.tab_strip_background[normal]);
+    // the plate spans the title box plus the strip padding on both sides, which is the width the rows use
+    m_root->set_sidebar_width(150.0f + m_theme->theme().metrics().tab_padding_horizontal * 2.0f);
+}
+
 void studio::AlborSimulationParametersDialogView::show(const SimulationConfig& current, SimulationParametersDialogEvents& events) {
     // a second show while the window is up is ignored
     if (is_open())
@@ -1315,20 +1332,11 @@ void studio::AlborSimulationParametersDialogView::show(const SimulationConfig& c
     }
     // theme the dialog from the same system appearance as the shell
     m_theme = install_theme(*m_app, m_handle);
-    // the preset owns the sidebar inks, because a hand painted row would double the native selection
-    if (m_theme != nullptr) {
-        // the normal state is the ink every idle row reads with
-        const albor::Palette& palette = m_theme->theme().palette();
-        const std::size_t normal = albor::state_index(albor::ControlState::Normal);
-        m_root->set_sidebar_label_color(palette.tab_label[normal]);
-        // a filled selection pair carries its own ink, while a preset without a row keeps the indicator ink
-        const bool row = palette.tab_selection_plate[normal].alpha > 0.0f && palette.tab_selection_label[normal].alpha > 0.0f;
-        m_root->set_sidebar_selected_label_color(row ? palette.tab_selection_label[normal] : palette.tab_label_selected[normal]);
-        // the source list plate is the strip plate, which the dialog backs to the window edge
-        m_root->set_sidebar_background(palette.tab_strip_background[normal]);
-        // the plate spans the title box plus the strip padding on both sides, which is the width the rows use
-        m_root->set_sidebar_width(150.0f + m_theme->theme().metrics().tab_padding_horizontal * 2.0f);
-    }
+    // the sidebar inks follow the scheme, which a live appearance change re-seeds
+    apply_sidebar_inks();
+    // a scheme flip re-seeds the explicit inks, which the theme walk does not touch
+    if (m_theme != nullptr)
+        m_theme->set_scheme_changed_handler([this](const albor::ColorScheme) { apply_sidebar_inks(); });
     // the tab the configured analysis lives on is the one the dialog opens
     m_root->set_selected_tab(tab_for(current));
     // every panel starts from its own record, so switching analyses never loses a value

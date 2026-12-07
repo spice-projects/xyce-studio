@@ -44,6 +44,22 @@ component MainWindow {
     // whether the active dataset presents its Fourier results table instead of the charts
     in property<bool> fourier_visible: false;
 
+    // the dark toolbar icon variants, which the host selects when the scheme is dark
+    in property<image> open_icon_dark: @image("icons/directory_open_dark_48.png");
+    in property<image> save_icon_dark: @image("icons/save_dark_48.png");
+    in property<image> output_icon_dark: @image("icons/sim_command_dark_48.png");
+    in property<image> run_icon_dark: @image("icons/sim_run_dark_48.png");
+    in property<image> stop_icon_dark: @image("icons/cancel_dark_48.png");
+    in property<image> configure_icon_dark: @image("icons/sim_tune_dark_48.png");
+    in property<image> plugin_settings_icon_dark: @image("icons/preference_dark_48.png");
+    in property<image> exit_icon_dark: @image("icons/exit_dark_48.png");
+
+    // the run and stop images the conditional actions read when they rebuild
+    in property<image> run_icon: @image("icons/sim_run_48.png");
+    in property<image> run_icon_light: @image("icons/sim_run_48.png");
+    in property<image> stop_icon: @image("icons/cancel_48.png");
+    in property<image> stop_icon_light: @image("icons/cancel_48.png");
+
     // the simulation output panel holds the live console log of the running or
     // finished simulation; the panel remounts on every show and the host owns
     // its content through the properties below
@@ -74,6 +90,7 @@ component MainWindow {
         spacing: 0px;
 
         ToolBar {
+            id: main_toolbar;
             padding: 12px;
             spacing: 6px;
             corner_radius: 0px;
@@ -120,7 +137,7 @@ component MainWindow {
                     id: main_run;
                     text: "Run";
                     tooltip: "Run";
-                    icon: @image("icons/sim_run_48.png");
+                    icon: run_icon;
                     icon_size: 20px;
                     disabled: !run_enabled;
                     on_clicked: {
@@ -134,7 +151,7 @@ component MainWindow {
                     id: main_run;
                     text: "Stop";
                     tooltip: "Stop";
-                    icon: @image("icons/cancel_48.png");
+                    icon: stop_icon;
                     icon_size: 20px;
                     on_clicked: {
                         run_clicked();

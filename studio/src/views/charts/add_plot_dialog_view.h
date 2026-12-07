@@ -98,7 +98,7 @@ namespace studio
         albor::AddPlotDialog* m_root = nullptr;
 
         // the theme bindings installed over the dialog tree
-        std::unique_ptr<albor::ThemeController> m_theme;
+        std::shared_ptr<albor::ThemeController> m_theme;
 
         // the stage engines the host-built chips borrow
         albor::BindingEngine* m_engine = nullptr;

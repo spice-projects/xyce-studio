@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "albor/application/lifetime_token.h"
+#include "albor/render/image_resource.h"
 #include "albor/window/window_handle.h"
 #include "charts/chart_palette.h"
 #include "runner/simulation_runner.h"
@@ -19,6 +20,7 @@
 namespace albor
 {
     class Application;
+    class Button;
     class MainWindow;
     class ThemeController;
     struct TextDecoration;
@@ -157,6 +159,15 @@ namespace studio
         // queue one highlight rebuild per event loop iteration, which coalesces typing
         void schedule_netlist_highlight();
 
+        // collect the toolbar actions whose icons follow the color scheme
+        void register_toolbar_icons();
+
+        // register one toolbar action with the dark variant its scheme swaps in
+        void register_toolbar_icon(std::string_view id, std::shared_ptr<const albor::ImageResource> dark);
+
+        // apply the icon variant the color scheme selects
+        void apply_toolbar_icons(bool dark);
+
         // enable the output action only while a hidden log holds content
         void refresh_output_availability();
 
@@ -194,7 +205,19 @@ namespace studio
         std::function<void(bool)> m_on_scheme_changed;
 
         // the theme bindings installed over the shell tree
-        std::unique_ptr<albor::ThemeController> m_theme;
+        std::shared_ptr<albor::ThemeController> m_theme;
+
+        // one toolbar action with the light and dark icon the scheme selects
+        struct ToolbarIcon
+        {
+            std::string_view id;
+            albor::Button* button = nullptr;
+            std::shared_ptr<const albor::ImageResource> light;
+            std::shared_ptr<const albor::ImageResource> dark;
+        };
+
+        // the toolbar actions whose icons follow the color scheme
+        std::vector<ToolbarIcon> m_toolbar_icons;
 
         // the whole log as one string, one line per row
         std::string m_output_text;
