@@ -264,19 +264,8 @@ void studio::AlborOptionsDialogView::close() {
     // a dialog that is already closed has nothing to release
     if (!m_handle.valid())
         return;
-    // ask the application to close the window
+    // ask the application to close the window, which clears the borrowed state after teardown
     (void)m_app->request_close(m_handle);
-    // the borrowed facade dies with the window
-    m_handle = {};
-    m_root = nullptr;
-    m_cards = nullptr;
-    m_first_editor = nullptr;
-    m_presenter = nullptr;
-    m_accepted = nullptr;
-    // the theme bindings and the engines belong to the closed window
-    m_theme.reset();
-    m_engine = nullptr;
-    m_text = nullptr;
 }
 
 bool studio::AlborOptionsDialogView::is_open() const { return m_handle.valid(); }

@@ -51,6 +51,9 @@ namespace studio
         // forward the cancel request to the presenter
         void dismiss();
 
+        // apply the sidebar inks the installed scheme selects
+        void apply_sidebar_inks();
+
         // the application that owns the window and its engines
         albor::Application* m_app = nullptr;
 
@@ -67,7 +70,7 @@ namespace studio
         SimulationParametersDialogEvents* m_events = nullptr;
 
         // the theme bindings installed over the dialog tree
-        std::unique_ptr<albor::ThemeController> m_theme;
+        std::shared_ptr<albor::ThemeController> m_theme;
 
         // the configuration the dialog opened with, which the untouched sections are copied from
         SimulationConfig m_seed = SimulationConfig::from_xyce_directives({});
