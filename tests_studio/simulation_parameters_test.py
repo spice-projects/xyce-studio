@@ -1,4 +1,5 @@
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -311,6 +312,8 @@ class SimulationParametersPanelsChecks(unittest.TestCase):
                 app.get_by_id("main_configure").click()
                 page = app.get_by_id("simulation_parameters_page")
                 page.wait_for_exists()
+                # arrange: the dialog presents its first frame before the capture
+                time.sleep(0.3)
                 # assert: the page moves twice, which a one-off repaint cannot explain
                 before = app.client().screenshot()
                 page.click("scroll_down")
