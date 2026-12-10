@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -7,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <regex>
+#include <system_error>
 #ifndef _WIN32
 #include <unistd.h>
 #endif
@@ -31,6 +33,7 @@ namespace
         size_t data_offset = 0;
         bool is_ascii = false;
         size_t num_points = 0;
+        bool points_inferred = false;
         std::vector<std::tuple<int, std::string, VariableType, std::variant<std::monostate, View<double>, View<std::complex<double>>>>> variables;
     };
 
@@ -53,6 +56,18 @@ namespace
         parts.push_back(line.substr(start));
         // exit
         return parts;
+    }
+
+    std::optional<size_t> parse_count(const std::string& value) {
+        // initialize the parsed count
+        size_t count = 0;
+        // parse the whole value without throwing
+        const std::from_chars_result result = std::from_chars(value.data(), value.data() + value.size(), count);
+        // reject a partial or failed conversion
+        if (result.ec != std::errc() || result.ptr != value.data() + value.size())
+            return std::nullopt;
+        // return the parsed count
+        return count;
     }
 
     std::optional<BlockHeaderScanResult> scan_block_header(const char* data, const size_t length, const size_t start_pos) {
@@ -163,15 +178,40 @@ namespace
         // check No variables
         if (headers.contains("No. Variables")) {
             // parse count
-            if (const size_t num_variables = static_cast<size_t>(std::stoull(headers.at("No. Variables"))); result.variables.size() != num_variables) {
-                // empty result
+            const std::optional<size_t> num_variables = parse_count(headers.at("No. Variables"));
+            // reject a missing or malformed variable count
+            if (!num_variables || result.variables.size() != *num_variables)
                 return std::nullopt;
-            }
         }
-        // check points count
-        if (headers.contains("No. Points")) {
+        // find the points header
+        const auto points_header = headers.find("No. Points");
+        // use a declared count when it carries a value
+        if (points_header != headers.end() && !points_header->second.empty()) {
             // parse count
-            result.num_points = static_cast<size_t>(std::stoull(headers.at("No. Points")));
+            const std::optional<size_t> num_points = parse_count(points_header->second);
+            // reject a malformed point count
+            if (!num_points)
+                return std::nullopt;
+            // record count
+            result.num_points = *num_points;
+        }
+        else {
+            // ascii data cannot be measured from the file size
+            if (result.is_ascii)
+                return std::nullopt;
+            // get the variable count the payload stores per point
+            const size_t num_variables = result.variables.size();
+            // compute the bytes one real or complex point occupies
+            const size_t bytes_per_point = result.is_complex ? num_variables * sizeof(std::complex<double>) : num_variables * sizeof(double);
+            // get the bytes available after the marker
+            const size_t available_bytes = result.data_offset < length ? length - result.data_offset : 0;
+            // reject a block without a complete point
+            if (bytes_per_point == 0 || available_bytes < bytes_per_point)
+                return std::nullopt;
+            // infer the complete points from the remaining payload
+            result.num_points = available_bytes / bytes_per_point;
+            // mark the count as inferred so the scan stops after the payload
+            result.points_inferred = true;
         }
         // return result
         return result;
@@ -536,8 +576,8 @@ std::optional<std::shared_ptr<XyceOutputFile>> xyce_raw_file_parser(const std::f
                 break;
             // compute bytes per point
             const size_t bytes_per_point = block_result->is_complex ? num_variables * sizeof(std::complex<double>) : num_variables * sizeof(double);
-            // compute next scan position
-            pos = data_offset + block_result->num_points * bytes_per_point;
+            // an inferred count covers the complete payload, so the trailing partial point ends the scan
+            pos = block_result->points_inferred ? length : data_offset + block_result->num_points * bytes_per_point;
         }
         // append parsed block
         blocks.push_back(std::move(*block_result));

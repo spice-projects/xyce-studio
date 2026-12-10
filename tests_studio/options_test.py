@@ -73,7 +73,8 @@ class OptionsDialogChecks(unittest.TestCase):
                 combo.wait_for_exists()
                 expect(combo).to_have_name("VOLTLIM")
                 combo.click("select_next")
-                combo.click("activate")
+                # step: the native popup owns the active tree, so activate its list
+                app.get_by_id("options_row_DEVICE_VOLTLIM-popup-list").click("activate")
                 # act: accept the chosen value
                 app.get_by_id("options_ok").click()
                 app.get_by_id("options_ok").wait_for_gone()

@@ -1,6 +1,7 @@
 import io
 import os
 import shutil
+import struct
 import tempfile
 import time
 import unittest
@@ -412,6 +413,23 @@ class ChartsPanelChecks(unittest.TestCase):
             # assert: the shell stays on the editor and no chart panel is revealed
             expect(app.get_by_id("netlist_editor")).to_exist()
             expect(app.get_by_id("charts_view")).not_().to_exist()
+
+    def test_an_unfinalized_raw_dataset_opens_its_complete_points(self) -> None:
+        # arrange: a binary RAW whose point count was not finalized by Xyce
+        with tempfile.TemporaryDirectory() as tmp:
+            dataset = Path(tmp) / "partial.raw"
+            header = "Title: Issue 308 partial RAW\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 2\nNo. Points:                   \nVariables:\n\t0\ttime\ttime\n\t1\tV(1)\tvoltage\nBinary:\n"
+            payload = struct.pack("<6d", 0.0, 1.0, 1e-9, 2.0, 2e-9, 3.0)
+            partial = struct.pack("<d", 3e-9)[:4]
+            # write the file with three complete points and one partial point
+            dataset.write_bytes(header.encode() + payload + partial)
+            # arrange: launch with the incomplete dataset
+            with TestSession(launch(args=["--dataset", str(dataset)]), self.id()) as app:
+                # assert: the complete points open as a chart
+                chart = app.get_by_id("charts_view")
+                chart.wait_for_exists()
+                expect(chart).to_have_name("1 line chart")
+                expect(app.get_by_id("netlist_editor")).not_().to_exist()
 
     def test_a_run_with_an_open_dataset_adds_a_primary_tab(self) -> None:
         # arrange: a fake Xyce, a print netlist and a user dataset already open
