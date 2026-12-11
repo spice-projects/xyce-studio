@@ -169,9 +169,7 @@ namespace
 
 } // namespace
 
-// ========================================================================================
 // file parsing failure scenarios
-// ========================================================================================
 
 TEST(XyceRawFileTest, load_returns_nullopt_when_file_not_found) {
     // arrange
@@ -225,6 +223,277 @@ TEST(XyceRawFileTest, load_returns_nullopt_when_binary_payload_is_truncated) {
     const auto result = xyce_raw_file_parser(temp_file.path());
     // assert
     ASSERT_FALSE(result.has_value());
+}
+
+TEST(XyceRawFileTest, binary_points_are_inferred_when_the_header_is_blank) {
+    // arrange
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "xyce_raw_blank_points.raw";
+    const std::string header = "Title: Test\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 2\nNo. Points:                   \nVariables:\n\t0\ttime\ttime\n\t1\tV(1)\tvoltage\nBinary:\n";
+    std::string content = header;
+    const double values[] = {0.0, 1.0, 1e-9, 2.0, 2e-9, 3.0};
+    for (const double value : values) {
+        // append the complete point component
+        content.append(reinterpret_cast<const char*>(&value), sizeof(value));
+    }
+    const double partial = 3e-9;
+    // append four bytes of a fourth point
+    content.append(reinterpret_cast<const char*>(&partial), 4);
+    {
+        // write the incomplete raw file
+        std::ofstream out(path, std::ios::binary);
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    }
+    // act
+    auto raw = xyce_raw_file_parser(path);
+    // assert
+    ASSERT_TRUE(raw.has_value());
+    ASSERT_EQ(raw.value()->abscissa().step_data(0).size(), 3U);
+    ASSERT_DOUBLE_EQ(raw.value()->abscissa().step_data(0)[2], 2e-9);
+    AnyExpression* expression = raw.value()->expression_manager().evaluate("V(1)");
+    ASSERT_NE(expression, nullptr);
+    auto* voltage = std::get_if<Expression<double>>(expression);
+    ASSERT_NE(voltage, nullptr);
+    ASSERT_EQ(voltage->step_data(0).size(), 3U);
+    ASSERT_DOUBLE_EQ(voltage->step_data(0)[2], 3.0);
+    // release the mapped file before cleanup
+    raw.reset();
+    // cleanup
+    std::filesystem::remove(path);
+}
+
+TEST(XyceRawFileTest, binary_points_are_inferred_when_the_header_is_missing) {
+    // arrange
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "xyce_raw_missing_points.raw";
+    const std::string header = "Title: Test\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 2\nVariables:\n\t0\ttime\ttime\n\t1\tV(1)\tvoltage\nBinary:\n";
+    std::string content = header;
+    const double values[] = {0.0, 1.0, 1e-9, 2.0};
+    for (const double value : values) {
+        // append the complete point component
+        content.append(reinterpret_cast<const char*>(&value), sizeof(value));
+    }
+    {
+        // write the incomplete raw file
+        std::ofstream out(path, std::ios::binary);
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    }
+    // act
+    auto raw = xyce_raw_file_parser(path);
+    // assert
+    ASSERT_TRUE(raw.has_value());
+    ASSERT_EQ(raw.value()->abscissa().step_data(0).size(), 2U);
+    ASSERT_DOUBLE_EQ(raw.value()->abscissa().step_data(0)[1], 1e-9);
+    // release the mapped file before cleanup
+    raw.reset();
+    // cleanup
+    std::filesystem::remove(path);
+}
+
+TEST(XyceRawFileTest, binary_points_header_that_is_not_a_number_is_rejected) {
+    // arrange
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "xyce_raw_invalid_points.raw";
+    const std::string header = "Title: Test\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 2\nNo. Points: abc\nVariables:\n\t0\ttime\ttime\n\t1\tV(1)\tvoltage\nBinary:\n";
+    std::string content = header;
+    const double values[] = {0.0, 1.0, 1e-9, 2.0};
+    for (const double value : values) {
+        // append the complete point component
+        content.append(reinterpret_cast<const char*>(&value), sizeof(value));
+    }
+    {
+        // write the malformed raw file
+        std::ofstream out(path, std::ios::binary);
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    }
+    // act
+    const auto raw = xyce_raw_file_parser(path);
+    // assert
+    ASSERT_FALSE(raw.has_value());
+    // cleanup
+    std::filesystem::remove(path);
+}
+
+TEST(XyceRawFileTest, binary_points_header_blank_without_a_complete_point_is_rejected) {
+    // arrange
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "xyce_raw_no_complete_point.raw";
+    const std::string header = "Title: Test\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 2\nNo. Points:                   \nVariables:\n\t0\ttime\ttime\n\t1\tV(1)\tvoltage\nBinary:\n";
+    std::string content = header;
+    const double partial = 0.0;
+    // append one incomplete point
+    content.append(reinterpret_cast<const char*>(&partial), sizeof(partial));
+    {
+        // write the incomplete raw file
+        std::ofstream out(path, std::ios::binary);
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    }
+    // act
+    const auto raw = xyce_raw_file_parser(path);
+    // assert
+    ASSERT_FALSE(raw.has_value());
+    // cleanup
+    std::filesystem::remove(path);
+}
+
+TEST(XyceRawFileTest, complex_binary_points_are_inferred_when_the_header_is_blank) {
+    // arrange
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "xyce_raw_blank_complex_points.raw";
+    const std::string header = "Title: Test\nPlotname: AC Analysis\nFlags: complex\nNo. Variables: 2\nNo. Points:                   \nVariables:\n\t0\tfrequency\tfrequency\n\t1\tV(1)\tvoltage\nBinary:\n";
+    std::string content = header;
+    const double values[] = {1.0, 0.0, 10.0, 1.0, 2.0, 0.0, 20.0, 2.0};
+    for (const double value : values) {
+        // append the complete point component
+        content.append(reinterpret_cast<const char*>(&value), sizeof(value));
+    }
+    const char partial[12] = {};
+    // append twelve bytes of a third point
+    content.append(partial, sizeof(partial));
+    {
+        // write the incomplete raw file
+        std::ofstream out(path, std::ios::binary);
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    }
+    // act
+    auto raw = xyce_raw_file_parser(path);
+    // assert
+    ASSERT_TRUE(raw.has_value());
+    ASSERT_EQ(raw.value()->abscissa().step_data(0).size(), 2U);
+    ASSERT_DOUBLE_EQ(raw.value()->abscissa().step_data(0)[1], 2.0);
+    AnyExpression* expression = raw.value()->expression_manager().evaluate("V(1)");
+    ASSERT_NE(expression, nullptr);
+    auto* voltage = std::get_if<Expression<std::complex<double>>>(expression);
+    ASSERT_NE(voltage, nullptr);
+    ASSERT_EQ(voltage->step_data(0).size(), 2U);
+    ASSERT_EQ(voltage->step_data(0)[1], std::complex<double>(20.0, 2.0));
+    // release the mapped file before cleanup
+    raw.reset();
+    // cleanup
+    std::filesystem::remove(path);
+}
+
+TEST(XyceRawFileTest, binary_block_with_a_blank_variable_count_is_rejected) {
+    // arrange
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "xyce_raw_blank_variables.raw";
+    const std::string header = "Title: Test\nPlotname: Transient Analysis\nFlags: real\nNo. Variables:                   \nNo. Points: 1\nVariables:\n\t0\ttime\ttime\n\t1\tV(1)\tvoltage\nBinary:\n";
+    std::string content = header;
+    const double values[] = {0.0, 1.0};
+    for (const double value : values) {
+        // append the complete point component
+        content.append(reinterpret_cast<const char*>(&value), sizeof(value));
+    }
+    {
+        // write the malformed raw file
+        std::ofstream out(path, std::ios::binary);
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    }
+    // act
+    const auto raw = xyce_raw_file_parser(path);
+    // assert
+    ASSERT_FALSE(raw.has_value());
+    // cleanup
+    std::filesystem::remove(path);
+}
+
+TEST(XyceRawFileTest, binary_block_with_a_non_numeric_variable_count_is_rejected) {
+    // arrange
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "xyce_raw_invalid_variables.raw";
+    const std::string header = "Title: Test\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: abc\nNo. Points: 1\nVariables:\n\t0\ttime\ttime\n\t1\tV(1)\tvoltage\nBinary:\n";
+    std::string content = header;
+    const double values[] = {0.0, 1.0};
+    for (const double value : values) {
+        // append the complete point component
+        content.append(reinterpret_cast<const char*>(&value), sizeof(value));
+    }
+    {
+        // write the malformed raw file
+        std::ofstream out(path, std::ios::binary);
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    }
+    // act
+    const auto raw = xyce_raw_file_parser(path);
+    // assert
+    ASSERT_FALSE(raw.has_value());
+    // cleanup
+    std::filesystem::remove(path);
+}
+
+TEST(XyceRawFileTest, binary_block_with_a_blank_point_count_and_no_variables_is_rejected) {
+    // arrange
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "xyce_raw_zero_variables.raw";
+    const std::string header = "Title: Test\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 0\nNo. Points:                   \nVariables:\nBinary:\n";
+    std::string content = header;
+    const double value = 0.0;
+    // append a payload byte sequence without a variable slot
+    content.append(reinterpret_cast<const char*>(&value), sizeof(value));
+    {
+        // write the malformed raw file
+        std::ofstream out(path, std::ios::binary);
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    }
+    // act
+    const auto raw = xyce_raw_file_parser(path);
+    // assert
+    ASSERT_FALSE(raw.has_value());
+    // cleanup
+    std::filesystem::remove(path);
+}
+
+TEST(XyceRawFileTest, binary_block_with_a_single_inferred_point_is_accepted) {
+    // arrange
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "xyce_raw_single_point.raw";
+    const std::string header = "Title: Test\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 2\nNo. Points:                   \nVariables:\n\t0\ttime\ttime\n\t1\tV(1)\tvoltage\nBinary:\n";
+    std::string content = header;
+    const double values[] = {0.0, 1.0};
+    for (const double value : values) {
+        // append the complete point component
+        content.append(reinterpret_cast<const char*>(&value), sizeof(value));
+    }
+    {
+        // write the incomplete raw file
+        std::ofstream out(path, std::ios::binary);
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    }
+    // act
+    auto raw = xyce_raw_file_parser(path);
+    // assert
+    ASSERT_TRUE(raw.has_value());
+    ASSERT_EQ(raw.value()->abscissa().step_data(0).size(), 1U);
+    ASSERT_DOUBLE_EQ(raw.value()->abscissa().step_data(0)[0], 0.0);
+    // release the mapped file before cleanup
+    raw.reset();
+    // cleanup
+    std::filesystem::remove(path);
+}
+
+TEST(XyceRawFileTest, ascii_block_with_a_blank_point_count_is_rejected) {
+    // arrange
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "xyce_raw_ascii_blank_points.raw";
+    const std::string content = "Title: Test\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 2\nNo. Points:                   \nVariables:\n\t0\ttime\ttime\n\t1\tV(1)\tvoltage\nValues:\n 0  0.0  1000000000.0\n";
+    {
+        // write the incomplete raw file
+        std::ofstream out(path, std::ios::binary);
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    }
+    // act
+    const auto raw = xyce_raw_file_parser(path);
+    // assert
+    ASSERT_FALSE(raw.has_value());
+    // cleanup
+    std::filesystem::remove(path);
+}
+
+TEST(XyceRawFileTest, ascii_block_with_a_missing_point_count_is_rejected) {
+    // arrange
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "xyce_raw_ascii_missing_points.raw";
+    const std::string content = "Title: Test\nPlotname: Transient Analysis\nFlags: real\nNo. Variables: 2\nVariables:\n\t0\ttime\ttime\n\t1\tV(1)\tvoltage\nValues:\n 0  0.0  1000000000.0\n";
+    {
+        // write the incomplete raw file
+        std::ofstream out(path, std::ios::binary);
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    }
+    // act
+    const auto raw = xyce_raw_file_parser(path);
+    // assert
+    ASSERT_FALSE(raw.has_value());
+    // cleanup
+    std::filesystem::remove(path);
 }
 
 TEST(XyceRawFileTest, load_returns_nullopt_when_ascii_parse_produces_no_data) {
@@ -300,9 +569,7 @@ TEST(XyceRawFileTest, multi_block_variables_mismatch) {
     ASSERT_FALSE(result.has_value());
 }
 
-// ========================================================================================
 // real binary data parsing
-// ========================================================================================
 
 TEST(XyceRawFileTest, load_real_binary_title) {
     // arrange
@@ -364,9 +631,7 @@ TEST(XyceRawFileTest, load_real_binary_abscissa_scale_is_linear) {
     ASSERT_EQ(raw.value()->abscissa_scale(), AbscissaScale::LINEAR);
 }
 
-// ========================================================================================
 // plot type classification
-// ========================================================================================
 
 TEST(XyceRawFileTest, load_plot_type_transient) {
     // arrange
@@ -487,9 +752,7 @@ TEST(XyceRawFileTest, load_missing_plotname_is_unknown) {
     ASSERT_EQ(raw.value()->abscissa_scale(), AbscissaScale::LINEAR);
 }
 
-// ========================================================================================
 // abscissa scale detection
-// ========================================================================================
 
 TEST(XyceRawFileTest, load_ac_decade_abscissa_scale) {
     // arrange
@@ -761,8 +1024,7 @@ TEST(XyceRawFileTest, load_unknown_variable_type_still_loaded) {
 }
 
 TEST(XyceRawFileTest, load_expression_variable_type_has_no_unit) {
-    // arrange: Xyce writes type "expression" for {...} expressions on print
-    // lines; such a variable carries no declared unit
+    // arrange: a printed expression variable carries no declared unit
     const std::vector<TestVarDef> variable_definitions = {{0, "time", "time"}, {1, "{V(1)-V(2)}", "expression"}};
     const std::vector<std::vector<double>> data_matrix = {{0.0, 1.0}, {1e-9, 2.0}};
     const std::string content = make_raw_bytes("Circuit", "Transient", "real", variable_definitions, data_matrix);
@@ -801,9 +1063,7 @@ TEST(XyceRawFileTest, load_utf8_encoded_header) {
     ASSERT_EQ(raw.value()->title(), "RC Schéma");
 }
 
-// ========================================================================================
 // complex binary data parsing
-// ========================================================================================
 
 TEST(XyceRawFileTest, load_complex_binary_complex_flag_true) {
     // arrange
@@ -877,9 +1137,7 @@ TEST(XyceRawFileTest, load_complex_ac_signal_is_complex) {
     ASSERT_DOUBLE_EQ(v_out->step_data(0)[0].imag(), 0.5);
 }
 
-// ========================================================================================
 // ascii format data parsing
-// ========================================================================================
 
 TEST(XyceRawFileTest, load_ascii_values_section) {
     // arrange
@@ -951,9 +1209,7 @@ TEST(XyceRawFileTest, ascii_values_with_blank_lines) {
     ASSERT_EQ(raw.value()->abscissa().step_data(0).size(), 2);
 }
 
-// ========================================================================================
 // multi-block (stepped simulation) data parsing
-// ========================================================================================
 
 TEST(XyceRawFileTest, multi_block_step_count) {
     // arrange
@@ -1095,11 +1351,7 @@ TEST(XyceRawFileTest, multi_block_abscissa_value_ranges) {
 }
 
 TEST(XyceRawFileTest, load_real_binary_last_variable_materialization_does_not_read_past_file_end) {
-    // arrange: a real binary RAW file whose single data block ends exactly at EOF;
-    // materializing the last variable (index 599) must not sweep the contiguous
-    // tile window past the last valid element, otherwise the copy reads
-    // 599 * sizeof(double) = 4792 bytes past the end of the mapped file, which
-    // exceeds any mmap page tail and faults (issue #219)
+    // arrange: the last variable materializes without reading past a block that ends at EOF (issue #219)
     constexpr size_t num_variables = 600;
     constexpr size_t num_points = 64;
     // variable definition lines
@@ -1132,19 +1384,14 @@ TEST(XyceRawFileTest, load_real_binary_last_variable_materialization_does_not_re
 }
 
 TEST(XyceRawFileTest, load_complex_binary_last_variable_materialization_does_not_read_past_file_end) {
-    // arrange: a complex binary RAW file whose single data block ends exactly at
-    // EOF; materializing the last complex variable (index 599) must not sweep
-    // the contiguous tile window past the last valid element, otherwise the
-    // copy reads 599 * sizeof(complex<double>) = 9584 bytes past the end of the
-    // mapped file, which exceeds any mmap page tail and faults (issue #219)
+    // arrange: the last complex variable materializes without reading past a block that ends at EOF (issue #219)
     constexpr size_t num_variables = 600;
     constexpr size_t num_points = 64;
     // variable definition lines
     std::string variable_lines;
     for (size_t i = 0; i < num_variables; ++i)
         variable_lines += "\t" + std::to_string(i) + "\t" + (i == 0 ? "frequency" : "V(" + std::to_string(i) + ")") + "\t" + (i == 0 ? "frequency" : "voltage") + "\n";
-    // header followed by interleaved binary payload: every variable slot (the
-    // abscissa included) occupies one complex slot of real then imaginary part
+    // build the payload with a complex slot for every variable, including the abscissa
     std::string content = "Title: AC Sweep Test\nPlotname: AC Analysis\nFlags: complex\nNo. Variables: 600\nNo. Points: 64\nVariables:\n" + variable_lines + "Binary:\n";
     for (size_t p = 0; p < num_points; ++p) {
         const double frequency = static_cast<double>(p) * 1000.0;
