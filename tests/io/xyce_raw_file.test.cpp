@@ -342,9 +342,9 @@ TEST(XyceRawFileTest, complex_binary_points_are_inferred_when_the_header_is_blan
         // append the complete point component
         content.append(reinterpret_cast<const char*>(&value), sizeof(value));
     }
-    const double partial = 0.0;
+    const char partial[12] = {};
     // append twelve bytes of a third point
-    content.append(reinterpret_cast<const char*>(&partial), 12);
+    content.append(partial, sizeof(partial));
     {
         // write the incomplete raw file
         std::ofstream out(path, std::ios::binary);
