@@ -1,5 +1,11 @@
+#include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstddef>
+#include <cstring>
+#include <memory>
+#include <span>
+#include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -37,11 +43,11 @@ namespace
     };
 } // namespace
 TEST(SmithChartEngineChecks, complex_expressions_plot_as_gamma_traces) {
-    // arrange — s11 values (0.5, 0.1) and (0.2, 0.0)
+    // arrange
     SmithFixture fixture({std::complex<double>(0.5, 0.1), std::complex<double>(0.2, 0.0)});
     // act
     fixture.engine->plot_series({fixture.expression_manager->expressions()[1]});
-    // assert — one series keyed by the expression name
+    // assert
     ASSERT_EQ(fixture.engine->series().size(), 1u);
     const auto& ordinate_series = fixture.engine->series().at("S11");
     // rendered views carry the gamma-plane coordinates (gamma = S for s-parameters)
@@ -57,35 +63,34 @@ TEST(SmithChartEngineChecks, complex_expressions_plot_as_gamma_traces) {
 }
 
 TEST(SmithChartEngineChecks, real_expressions_are_rejected_on_smith_charts) {
-    // arrange — a smith engine with an extra real expression
+    // arrange
     SmithFixture fixture({std::complex<double>(0.5, 0.1)});
-    // act — the frequency expression is real and cannot map to the gamma plane
+    // act
     fixture.engine->plot_series({fixture.expression_manager->expressions()[0], fixture.expression_manager->expressions()[1]});
-    // assert — only the complex expression produced a series
+    // assert
     ASSERT_EQ(fixture.engine->series().size(), 1u);
     EXPECT_EQ(fixture.engine->series().count("frequency"), 0u);
 }
 
 TEST(SmithChartEngineChecks, smith_charts_ignore_zoom_windows) {
-    // arrange — a smith chart with one plotted series
+    // arrange
     SmithFixture fixture({std::complex<double>(0.5, 0.1), std::complex<double>(0.2, 0.0)});
     fixture.engine->plot_series({fixture.expression_manager->expressions()[1]});
-    // act — apply a zoom window; the smith plane is fixed
+    // act
     fixture.engine->update_zoom_window(0.25, 0.75, 0.25, 0.75);
     fixture.engine->reset_zoom_window(true, true);
-    // assert — the rendered gamma views are unchanged (all samples, no zoom slice)
+    // assert
     const auto& views = std::get<2>(fixture.engine->series().at("S11")).begin()->second;
     EXPECT_EQ(std::get<0>(views).size(), 2u);
 }
 
 TEST(SmithChartEngineChecks, hover_reports_the_nearest_trace_point) {
-    // arrange — a smith chart with one plotted series
+    // arrange
     SmithFixture fixture({std::complex<double>(0.5, 0.1), std::complex<double>(0.2, 0.0)});
     fixture.engine->plot_series({fixture.expression_manager->expressions()[1]});
-    // act — hover exactly on the first sample
+    // act
     const std::string text = fixture.engine->hovered_smith_text(0.5, 0.1);
-    // assert — the readout carries the frequency, series name, reflection
-    // coefficient, impedance, vswr and return loss
+    // assert
     EXPECT_NE(text.find("frequency=1"), std::string::npos);
     EXPECT_NE(text.find("S11"), std::string::npos);
     EXPECT_NE(text.find("|Γ|"), std::string::npos);
@@ -95,13 +100,12 @@ TEST(SmithChartEngineChecks, hover_reports_the_nearest_trace_point) {
 }
 
 TEST(SmithChartEngineChecks, hover_far_from_the_trace_reports_the_nearest_point) {
-    // arrange — a smith chart with one plotted series at gamma (0.2, 0)
+    // arrange
     SmithFixture fixture({std::complex<double>(0.2, 0.0)});
     fixture.engine->plot_series({fixture.expression_manager->expressions()[1]});
-    // act — hover far away from the trace inside the plane
+    // act
     const std::string text = fixture.engine->hovered_smith_text(-0.8, -0.8);
-    // assert — the readout reports the nearest trace point like the line
-    // chart reports the interpolated values at any cursor position
+    // assert
     EXPECT_NE(text.find("frequency=1"), std::string::npos);
     EXPECT_NE(text.find("S11"), std::string::npos);
     EXPECT_NE(text.find("Z="), std::string::npos);
@@ -112,9 +116,9 @@ TEST(SmithChartLayoutChecks, smith_frames_use_a_square_plot_rect) {
     SmithFixture fixture({std::complex<double>(0.5, 0.1)});
     fixture.engine->plot_series({fixture.expression_manager->expressions()[1]});
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
-    // act — a wide frame
+    // act
     const ChartFrame frame = layout.build(*fixture.engine, 800.0f, 600.0f);
-    // assert — the plot rect is square and centered horizontally
+    // assert
     EXPECT_TRUE(frame.smith);
     EXPECT_NEAR(frame.plot_w, frame.plot_h, 1e-6);
     EXPECT_NEAR(frame.plot_x, (800.0f - frame.plot_w) * 0.5f, 1e-6);
@@ -129,9 +133,7 @@ TEST(SmithChartLayoutChecks, smith_frames_carry_the_grid_paths) {
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
     // act
     const ChartFrame frame = layout.build(*fixture.engine, 800.0f, 600.0f);
-    // assert — the standard grid: the unit circle boundary plus the resistance
-    // and reactance paths, all flagged for theme color substitution, followed
-    // by the two axis diameters in the border color
+    // assert
     ASSERT_EQ(frame.smith_grid.size(), 18u);
     EXPECT_TRUE(frame.smith_grid[0].boundary);
     for (size_t g = 1; g < frame.smith_grid.size() - 2; ++g)
@@ -169,10 +171,9 @@ TEST(SmithChartLayoutChecks, smith_frames_keep_a_margin_around_the_plot) {
     // arrange
     SmithFixture fixture({std::complex<double>(0.5, 0.1)});
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
-    // act — a frame much wider than tall
+    // act
     const ChartFrame frame = layout.build(*fixture.engine, 800.0f, 600.0f);
-    // assert — the plot rect keeps a margin to the canvas on every side so
-    // the tick labels outside the unit circle stay inside the frame
+    // assert
     EXPECT_GE(frame.plot_x, 26.0f);
     EXPECT_GE(frame.plot_y, 26.0f);
     EXPECT_LE(frame.plot_x + frame.plot_w, 800.0f - 26.0f);
@@ -185,11 +186,9 @@ TEST(SmithChartLayoutChecks, smith_frames_carry_the_resistance_and_reactance_tic
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
     // act
     const ChartFrame frame = layout.build(*fixture.engine, 800.0f, 600.0f);
-    // assert — five resistance labels on the real axis plus ten reactance
-    // labels at the arc ends, mirrored below the axis
+    // assert
     ASSERT_EQ(frame.smith_labels.size(), 15u);
     // the resistance labels sit slightly below the horizontal axis, the
-    // reactance labels clearly away from it outside the unit circle
     const float center_x = frame.plot_x + frame.plot_w * 0.5f;
     const float axis_y = frame.plot_y + frame.plot_h * 0.5f;
     size_t resistance_labels = 0;
@@ -216,13 +215,13 @@ TEST(SmithChartLayoutChecks, smith_frames_carry_the_resistance_and_reactance_tic
 }
 
 TEST(SmithChartLayoutChecks, smith_series_map_the_gamma_plane) {
-    // arrange — s11 = (0.5, 0.1), (0.2, 0.0)
+    // arrange
     SmithFixture fixture({std::complex<double>(0.5, 0.1), std::complex<double>(0.2, 0.0)});
     fixture.engine->plot_series({fixture.expression_manager->expressions()[1]});
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
     // act
     const ChartFrame frame = layout.build(*fixture.engine, 800.0f, 600.0f);
-    // assert — one series run carrying both samples
+    // assert
     ASSERT_EQ(frame.series.size(), 1u);
     const ChartSeriesFrame& run = frame.series[0];
     ASSERT_EQ(run.name, "S11");
@@ -235,4 +234,115 @@ TEST(SmithChartLayoutChecks, smith_series_map_the_gamma_plane) {
     // gamma (0.2, 0.0) maps to its matching position
     const float expected_x2 = frame.plot_x + (0.2f + 1.0f) * 0.5f * frame.plot_w;
     EXPECT_NEAR(run.points[1].x, expected_x2, 1e-3);
+}
+
+TEST(SmithChartEngineChecks, file_backed_traces_share_one_row_read) {
+    // arrange
+    const std::vector<std::complex<double>> source = {{0, 0}, {0.5, 0.1}, {0.1, 0.0}, {1, 0}, {0.2, 0.0}, {0.2, 0.1}, {2, 0}, {0.3, -0.1}, {0.3, 0.2}};
+    const std::string bytes(reinterpret_cast<const char*>(source.data()), source.size() * sizeof(std::complex<double>));
+    class BufferReader final : public DataReader
+    {
+    public:
+        explicit BufferReader(std::string content) :
+            m_content(std::move(content)) {}
+
+        std::size_t read(const std::span<std::byte> destination, const std::size_t offset) const override {
+            // reject a read past the end
+            if (offset >= m_content.size())
+                return 0;
+            // clamp the read to the content
+            const std::size_t length = std::min(destination.size(), m_content.size() - offset);
+            // copy the requested range
+            std::memcpy(destination.data(), m_content.data() + offset, length);
+            // account for the bytes read
+            m_bytes += length;
+            // return the bytes read
+            return length;
+        }
+
+        [[nodiscard]] std::size_t bytes() const { return m_bytes; }
+
+    private:
+        std::string m_content;
+
+        mutable std::size_t m_bytes = 0;
+    };
+    auto reader = std::make_shared<BufferReader>(bytes);
+    std::vector<std::pair<size_t, size_t>> step_slices = {{0, 3}};
+    std::vector<double> frequencies = {0.0, 1.0, 2.0};
+    std::vector<AnyExpression> expressions;
+    expressions.emplace_back(Expression<double>("frequency", std::move(frequencies), step_slices, "Hz"));
+    std::vector<View<std::complex<double>>> s11_steps;
+    s11_steps.emplace_back(source.data() + 1, 3, 3, nullptr, reader, sizeof(std::complex<double>));
+    expressions.emplace_back(Expression<std::complex<double>>("S11", std::move(s11_steps), ""));
+    std::vector<View<std::complex<double>>> s21_steps;
+    s21_steps.emplace_back(source.data() + 2, 3, 3, nullptr, reader, 2 * sizeof(std::complex<double>));
+    expressions.emplace_back(Expression<std::complex<double>>("S21", std::move(s21_steps), ""));
+    ExpressionManager expression_manager(expressions, step_slices);
+    StepInformation step_information({"frequency"}, {{}}, {{0.0, 2.0}});
+    ChartEngine chart(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000, ChartKind::SMITH);
+    // act
+    chart.plot_series({expression_manager.evaluate("S11"), expression_manager.evaluate("S21")});
+    // assert
+    EXPECT_EQ(reader->bytes(), 128);
+    ASSERT_EQ(chart.series().size(), 2);
+    const auto& s11_views = std::get<2>(chart.series().at("S11")).at(0);
+    ASSERT_EQ(s11_views.first.size(), 3);
+    EXPECT_DOUBLE_EQ(s11_views.first[0], 0.5);
+    EXPECT_DOUBLE_EQ(s11_views.second[0], 0.1);
+    EXPECT_DOUBLE_EQ(s11_views.first[1], 0.2);
+    EXPECT_DOUBLE_EQ(s11_views.second[1], 0.0);
+    EXPECT_DOUBLE_EQ(s11_views.first[2], 0.3);
+    EXPECT_DOUBLE_EQ(s11_views.second[2], -0.1);
+}
+
+TEST(SmithChartEngineChecks, empty_step_selection_drops_the_trace_and_keeps_the_selection) {
+    // arrange
+    SmithFixture fixture({std::complex<double>(0.5, 0.1), std::complex<double>(0.2, 0.0)});
+    fixture.engine->plot_series({fixture.expression_manager->expressions()[1]});
+    ASSERT_EQ(fixture.engine->series().size(), 1u);
+    // act
+    fixture.engine->set_selected_steps({});
+    // assert
+    EXPECT_TRUE(fixture.engine->series().empty());
+    EXPECT_EQ(fixture.engine->hovered_smith_text(0.5, 0.1), "");
+    const auto selected = fixture.engine->selected_expressions();
+    ASSERT_EQ(selected.size(), 1u);
+    EXPECT_EQ(selected.front(), fixture.expression_manager->expressions()[1]);
+    // act
+    fixture.engine->set_selected_steps({0});
+    // assert
+    ASSERT_EQ(fixture.engine->series().size(), 1u);
+    const auto& views = std::get<2>(fixture.engine->series().at("S11")).begin()->second;
+    EXPECT_DOUBLE_EQ(views.first[0], 0.5);
+    EXPECT_DOUBLE_EQ(views.second[0], 0.1);
+}
+
+TEST(SmithChartEngineChecks, update_restores_a_pending_selection_without_steps) {
+    // arrange
+    SmithFixture fixture({std::complex<double>(0.5, 0.1), std::complex<double>(0.2, 0.0)});
+    fixture.engine->plot_series({fixture.expression_manager->expressions()[1]});
+    fixture.engine->set_selected_steps({});
+    // act
+    std::vector<std::pair<size_t, size_t>> new_slices = {{0, 2}};
+    std::vector<double> new_frequencies = {1.0, 2.0};
+    std::vector<std::complex<double>> new_s11 = {{0.4, 0.0}, {0.1, 0.0}};
+    std::vector<AnyExpression> new_expressions;
+    new_expressions.emplace_back(Expression<double>("frequency", std::move(new_frequencies), new_slices, "Hz"));
+    new_expressions.emplace_back(Expression<std::complex<double>>("S11", std::move(new_s11), new_slices, ""));
+    ExpressionManager new_manager(new_expressions, new_slices);
+    StepInformation new_steps({"frequency"}, {{}}, {{1.0, 2.0}});
+    fixture.engine->update(&new_manager, &new_steps, AbscissaScale::LINEAR);
+    // assert
+    EXPECT_TRUE(fixture.engine->series().empty());
+    const auto restored = fixture.engine->selected_expressions();
+    ASSERT_EQ(restored.size(), 1u);
+    EXPECT_EQ(restored.front(), new_manager.evaluate("S11"));
+    // act
+    fixture.engine->set_selected_steps({0});
+    // assert
+    ASSERT_EQ(fixture.engine->series().size(), 1u);
+    const auto& views = std::get<2>(fixture.engine->series().at("S11")).begin()->second;
+    EXPECT_DOUBLE_EQ(views.first[0], 0.4);
+    EXPECT_DOUBLE_EQ(views.second[0], 0.0);
 }

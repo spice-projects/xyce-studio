@@ -217,10 +217,24 @@ void ChartEngine::set_selected_steps(const std::set<size_t>& steps) {
 std::vector<AnyExpression*> ChartEngine::selected_expressions() {
     // result
     std::vector<AnyExpression*> result;
-    // allocate space
-    result.reserve(m_series.size());
+    // names already resolved
+    std::set<std::string> names;
+    // allocate space for every selected name
+    result.reserve(m_series.size() + m_pending_expressions.size());
     // loop series
     for (auto& name : m_series | std::views::keys) {
+        // skip a name already resolved
+        if (!names.insert(name).second)
+            continue;
+        // use expression manager to find the expression by name
+        if (auto expression = m_expression_manager->evaluate(name); expression != nullptr)
+            result.push_back(expression);
+    }
+    // loop pending selections
+    for (const std::string& name : m_pending_expressions) {
+        // skip a name already resolved
+        if (!names.insert(name).second)
+            continue;
         // use expression manager to find the expression by name
         if (auto expression = m_expression_manager->evaluate(name); expression != nullptr)
             result.push_back(expression);
@@ -246,6 +260,42 @@ void ChartEngine::plot_series(const std::set<AnyExpression*>& expressions) {
         // next
         ++it;
     }
+    // names the caller selected this time
+    std::set<std::string> requested_names;
+    // loop the requested expressions
+    for (AnyExpression* expression : expressions)
+        requested_names.insert(std::visit([](const auto& value) { return value.name(); }, *expression));
+    // drop pending complex selections that are no longer requested
+    std::erase_if(m_pending_expressions, [&requested_names](const std::string& name) { return !requested_names.contains(name); });
+    // materialize the selected ordinates and the shared abscissa in one sequential pass
+    if (!expressions.empty() && !m_selected_steps.empty()) {
+        // the batch that groups the selected columns by row layout
+        ExpressionBatch batch;
+        // a cartesian chart needs the shared abscissa
+        if (m_kind == ChartKind::XY)
+            batch.add(m_expression_manager->abscissa());
+        // add every selected expression, real or complex
+        for (AnyExpression* expression : expressions) {
+            // a real ordinate shares the double reader path
+            if (auto* real = std::get_if<Expression<double>>(expression); real != nullptr) {
+                // a smith chart has no real ordinate
+                if (m_kind == ChartKind::SMITH)
+                    continue;
+                // the abscissa is already part of the batch
+                if (real == &m_expression_manager->abscissa())
+                    continue;
+                // add the real ordinate
+                batch.add(*real);
+            }
+            // a complex ordinate shares the complex reader path
+            else if (auto* complex = std::get_if<Expression<std::complex<double>>>(expression); complex != nullptr) {
+                // add the complex ordinate
+                batch.add(*complex);
+            }
+        }
+        // read every column once
+        batch.materialize();
+    }
     // current zoom window in abscissa values, None if not set
     const double x_left_ratio = std::get<0>(m_zoom_window);
     const double x_right_ratio = std::get<2>(m_zoom_window);
@@ -254,8 +304,29 @@ void ChartEngine::plot_series(const std::set<AnyExpression*>& expressions) {
     m_abscissa_right_value = x_right_ratio != -1 ? ratio_to_abscissa_value(x_right_ratio) : m_step_information->abscissa_right_value();
     // loop expressions that need to be rendered
     for (AnyExpression* ordinate : expressions) {
+        // the name of the selected expression
+        const std::string name = std::visit([](const auto& value) { return value.name(); }, *ordinate);
+        // a complex selection waits for a step before its derived traces resolve
+        if (m_selected_steps.empty() && std::holds_alternative<Expression<std::complex<double>>>(*ordinate)) {
+            // a rendered smith trace carries the complex name, so drop its stale entry
+            if (const auto rendered = m_series.find(name); rendered != m_series.end()) {
+                // release the axis the entry used
+                release_y_axis(std::get<1>(rendered->second));
+                // drop the rendered trace
+                m_series.erase(rendered);
+            }
+            // remember the selected complex expression
+            m_pending_expressions.insert(name);
+            // next ordinate
+            continue;
+        }
+        // the variants this ordinate expands to
+        const std::vector<AnyExpression*> variants = get_expressions_to_plot(m_expression_manager, ordinate, m_kind);
+        // the selection of a complex source is carried by its derived traces once they resolve
+        if (!variants.empty())
+            m_pending_expressions.erase(name);
         // process ordinate and find expressions to plot
-        for (AnyExpression* ordinate_variant : get_expressions_to_plot(m_expression_manager, ordinate, m_kind)) {
+        for (AnyExpression* ordinate_variant : variants) {
             // smith charts plot the complex expression directly as a reflection coefficient trace
             if (m_kind == ChartKind::SMITH) {
                 // complex ordinate expression
@@ -530,6 +601,8 @@ std::tuple<bool, View<double>, View<double>> ChartEngine::plot_smith_step(Expres
 void ChartEngine::clear() {
     // clear internal structures
     m_series.clear();
+    // clear the complex selections waiting for a step
+    m_pending_expressions.clear();
     m_next_color_index = 0;
     // release axes
     for (auto& current : m_axes) {
@@ -709,8 +782,13 @@ void ChartEngine::update_zoom_window(double x_left_ratio, double x_right_ratio, 
 void ChartEngine::update(ExpressionManager* expression_manager, const StepInformation* step_information, AbscissaScale abscissa_scale) {
     // remember the series names so a rerun can restore the same plots
     std::vector<std::string> plotted_names;
-    plotted_names.reserve(m_series.size());
+    // reserve every rendered and pending name
+    plotted_names.reserve(m_series.size() + m_pending_expressions.size());
+    // loop rendered series names
     for (const auto& name : m_series | std::views::keys)
+        plotted_names.push_back(name);
+    // loop pending selections
+    for (const std::string& name : m_pending_expressions)
         plotted_names.push_back(name);
     // drop the rendered views, while zoom, colors and step selection survive
     clear();

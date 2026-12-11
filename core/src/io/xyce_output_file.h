@@ -42,7 +42,7 @@ public:
 
     XyceOutputFile(XyceOutputFile&&) noexcept;
 
-    XyceOutputFile(std::filesystem::path filename, std::string title, bool is_complex, StepInformation&& step_info, PlotType plot_type, AbscissaScale abscissa_scale, ExpressionManager&& expression_manager, std::unique_ptr<MappedFile>&& mapped_file, std::vector<std::vector<std::string>> suggested_plots = {}, std::unordered_map<std::string, std::string> metadata = {});
+    XyceOutputFile(std::filesystem::path filename, std::string title, bool is_complex, StepInformation&& step_info, PlotType plot_type, AbscissaScale abscissa_scale, ExpressionManager&& expression_manager, std::shared_ptr<MappedFile>&& mapped_file, std::vector<std::vector<std::string>> suggested_plots = {}, std::unordered_map<std::string, std::string> metadata = {});
 
     ~XyceOutputFile();
 
@@ -70,8 +70,7 @@ public:
 
     [[nodiscard]] const std::vector<std::vector<std::string>>& suggested_plots() const;
 
-    // set the title (used by the presenter for .prn outputs that carry no
-    // analysis-type header in the file itself)
+    // set the title for .prn outputs that carry no analysis header
     void set_title(std::string title);
 
     // attach the temporary run directory that owns this file, null for user-owned files
@@ -80,7 +79,7 @@ public:
     // set the plot type (used by the presenter for .prn outputs)
     void set_plot_type(PlotType plot_type);
 
-    // set the charts the renderer builds when the dataset is activated for the first time (used by the presenter for the .PLOT directives of the netlist)
+    // set the charts the renderer builds from the netlist .PLOT directives
     void set_suggested_plots(std::vector<std::vector<std::string>> suggested_plots);
 
 private:
@@ -90,11 +89,10 @@ private:
     StepInformation m_step_information;
     PlotType m_plot_type;
     AbscissaScale m_abscissa_scale;
-    ExpressionManager m_expression_manager;
-
-    // temporary run directory that owns this file, null for user-owned files; declared before the mapping so it is released after the mapping on destruction
+    // temporary run directory that owns this file, released after the mapping on destruction
     std::shared_ptr<TempOutputDirectory> m_temp_output_directory;
-    std::unique_ptr<MappedFile> m_mapped_file;
+    ExpressionManager m_expression_manager;
+    std::shared_ptr<MappedFile> m_mapped_file;
     std::unordered_map<std::string, std::string> m_metadata;
     std::vector<std::vector<std::string>> m_suggested_plots;
 };
