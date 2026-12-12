@@ -1,4 +1,8 @@
+#include <algorithm>
 #include <complex>
+#include <cstddef>
+#include <cstring>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -330,15 +334,14 @@ TEST(ExpressionChecks, empty_view_steps_yield_zero_steps_and_empty_data) {
 }
 
 TEST(ExpressionChecks, initialize_handles_empty_strided_view_step) {
-    // arrange: a strided step with zero elements must not sweep any tile window
-    // (the clamped span formula would underflow for count == 0 without a guard)
+    // arrange
     const std::vector<double> buffer = {1, 2};
     std::vector<View<double>> steps;
     steps.emplace_back(make_view(buffer, 0, 2));
     Expression<double> expr("V1", std::move(steps), "V");
     // act
     const auto data = expr.data();
-    // assert: the step survives as a zero-length span contributing no data
+    // assert
     ASSERT_EQ(expr.step_count(), 1);
     ASSERT_TRUE(data.empty());
     ASSERT_EQ(expr.step_indices(), (std::vector<std::pair<size_t, size_t>>{{0, 0}}));
@@ -390,6 +393,343 @@ TEST(ExpressionChecks, initialize_extracts_large_stride_view_step) {
     ASSERT_EQ(data.size(), 2);
     ASSERT_EQ(data[0], 1.0);
     ASSERT_EQ(data[1], 2.0);
+}
+
+TEST(ExpressionChecks, initialize_reads_file_backed_strided_steps) {
+    // arrange
+    const std::vector<double> source = {1, 99, 2, 99, 3, 99, 4, 99};
+    const std::string bytes(reinterpret_cast<const char*>(source.data()), source.size() * sizeof(double));
+    class BufferReader final : public DataReader
+    {
+    public:
+        explicit BufferReader(std::string content) :
+            m_content(std::move(content)) {}
+
+        std::size_t read(const std::span<std::byte> destination, const std::size_t offset) const override {
+            // reject a read past the end
+            if (offset >= m_content.size())
+                return 0;
+            // clamp the read to the content
+            const std::size_t length = std::min(destination.size(), m_content.size() - offset);
+            // copy the requested range
+            std::memcpy(destination.data(), m_content.data() + offset, length);
+            // return the bytes read
+            return length;
+        }
+
+    private:
+        std::string m_content;
+    };
+    auto reader = std::make_shared<BufferReader>(bytes);
+    std::vector<View<double>> steps;
+    steps.emplace_back(source.data(), 2, 2, nullptr, reader, 0);
+    steps.emplace_back(source.data() + 4, 2, 2, nullptr, reader, 4 * sizeof(double));
+    Expression<double> expr("V1", std::move(steps), "V");
+    // act
+    const auto data = expr.data();
+    // assert
+    ASSERT_EQ(data.size(), 4);
+    EXPECT_EQ(data[0], 1.0);
+    EXPECT_EQ(data[1], 2.0);
+    EXPECT_EQ(data[2], 3.0);
+    EXPECT_EQ(data[3], 4.0);
+    EXPECT_EQ(expr.step_indices(), (std::vector<std::pair<size_t, size_t>>{{0, 2}, {2, 4}}));
+}
+
+TEST(ExpressionChecks, initialize_reads_file_backed_contiguous_step) {
+    // arrange
+    const std::vector<double> source = {1, 2, 3, 4};
+    const std::string bytes(reinterpret_cast<const char*>(source.data()), source.size() * sizeof(double));
+    class BufferReader final : public DataReader
+    {
+    public:
+        explicit BufferReader(std::string content) :
+            m_content(std::move(content)) {}
+
+        std::size_t read(const std::span<std::byte> destination, const std::size_t offset) const override {
+            // reject a read past the end
+            if (offset >= m_content.size())
+                return 0;
+            // clamp the read to the content
+            const std::size_t length = std::min(destination.size(), m_content.size() - offset);
+            // copy the requested range
+            std::memcpy(destination.data(), m_content.data() + offset, length);
+            // return the bytes read
+            return length;
+        }
+
+    private:
+        std::string m_content;
+    };
+    auto reader = std::make_shared<BufferReader>(bytes);
+    std::vector<View<double>> steps;
+    steps.emplace_back(source.data(), 4, 1, nullptr, reader, 0);
+    Expression<double> expr("V1", std::move(steps), "V");
+    // act
+    const auto data = expr.data();
+    // assert
+    ASSERT_EQ(data.size(), 4);
+    EXPECT_EQ(data[0], 1.0);
+    EXPECT_EQ(data[1], 2.0);
+    EXPECT_EQ(data[2], 3.0);
+    EXPECT_EQ(data[3], 4.0);
+}
+
+TEST(ExpressionChecks, expression_batch_reads_shared_rows_once) {
+    // arrange
+    const std::vector<double> source = {0, 10, 100, 1, 11, 101, 2, 12, 102};
+    const std::string bytes(reinterpret_cast<const char*>(source.data()), source.size() * sizeof(double));
+    class BufferReader final : public DataReader
+    {
+    public:
+        explicit BufferReader(std::string content) :
+            m_content(std::move(content)) {}
+
+        std::size_t read(const std::span<std::byte> destination, const std::size_t offset) const override {
+            // reject a read past the end
+            if (offset >= m_content.size())
+                return 0;
+            // clamp the read to the content
+            const std::size_t length = std::min(destination.size(), m_content.size() - offset);
+            // copy the requested range
+            std::memcpy(destination.data(), m_content.data() + offset, length);
+            // account for the bytes read
+            m_bytes += length;
+            // return the bytes read
+            return length;
+        }
+
+        [[nodiscard]] std::size_t bytes() const { return m_bytes; }
+
+    private:
+        std::string m_content;
+
+        mutable std::size_t m_bytes = 0;
+    };
+    auto reader = std::make_shared<BufferReader>(bytes);
+    std::vector<View<double>> time_steps;
+    time_steps.emplace_back(source.data(), 3, 3, nullptr, reader, 0);
+    Expression<double> time("time", std::move(time_steps), "s");
+    std::vector<View<double>> signal_steps;
+    signal_steps.emplace_back(source.data() + 1, 3, 3, nullptr, reader, sizeof(double));
+    Expression<double> signal("V1", std::move(signal_steps), "V");
+    ExpressionBatch batch;
+    // act
+    batch.add(signal);
+    batch.add(time);
+    batch.materialize();
+    // assert
+    ASSERT_EQ(time.step_data(0).size(), 3);
+    EXPECT_EQ(time.step_data(0)[0], 0.0);
+    EXPECT_EQ(time.step_data(0)[1], 1.0);
+    EXPECT_EQ(time.step_data(0)[2], 2.0);
+    ASSERT_EQ(signal.step_data(0).size(), 3);
+    EXPECT_EQ(signal.step_data(0)[0], 10.0);
+    EXPECT_EQ(signal.step_data(0)[1], 11.0);
+    EXPECT_EQ(signal.step_data(0)[2], 12.0);
+    EXPECT_EQ(reader->bytes(), 64);
+}
+
+TEST(ExpressionChecks, expression_batch_reads_mixed_real_and_complex_rows_once) {
+    // arrange
+    const std::vector<std::complex<double>> source = {{0, 0}, {5, 1}, {1, 0}, {6, 2}, {2, 0}, {7, 3}};
+    const std::string bytes(reinterpret_cast<const char*>(source.data()), source.size() * sizeof(std::complex<double>));
+    class BufferReader final : public DataReader
+    {
+    public:
+        explicit BufferReader(std::string content) :
+            m_content(std::move(content)) {}
+
+        std::size_t read(const std::span<std::byte> destination, const std::size_t offset) const override {
+            // reject a read past the end
+            if (offset >= m_content.size())
+                return 0;
+            // clamp the read to the content
+            const std::size_t length = std::min(destination.size(), m_content.size() - offset);
+            // copy the requested range
+            std::memcpy(destination.data(), m_content.data() + offset, length);
+            // account for the bytes read
+            m_bytes += length;
+            // return the bytes read
+            return length;
+        }
+
+        [[nodiscard]] std::size_t bytes() const { return m_bytes; }
+
+    private:
+        std::string m_content;
+
+        mutable std::size_t m_bytes = 0;
+    };
+    auto reader = std::make_shared<BufferReader>(bytes);
+    std::vector<View<double>> time_steps;
+    time_steps.emplace_back(reinterpret_cast<const double*>(source.data()), 3, 4, nullptr, reader, 0);
+    Expression<double> time("time", std::move(time_steps), "s");
+    std::vector<View<std::complex<double>>> signal_steps;
+    signal_steps.emplace_back(source.data() + 1, 3, 2, nullptr, reader, sizeof(std::complex<double>));
+    Expression<std::complex<double>> signal("S11", std::move(signal_steps), "");
+    ExpressionBatch batch;
+    // act
+    batch.add(signal);
+    batch.add(time);
+    batch.materialize();
+    // assert
+    ASSERT_EQ(time.step_data(0).size(), 3);
+    EXPECT_EQ(time.step_data(0)[0], 0.0);
+    EXPECT_EQ(time.step_data(0)[1], 1.0);
+    EXPECT_EQ(time.step_data(0)[2], 2.0);
+    ASSERT_EQ(signal.step_data(0).size(), 3);
+    EXPECT_EQ(signal.step_data(0)[0], std::complex<double>(5, 1));
+    EXPECT_EQ(signal.step_data(0)[1], std::complex<double>(6, 2));
+    EXPECT_EQ(signal.step_data(0)[2], std::complex<double>(7, 3));
+    EXPECT_EQ(reader->bytes(), 96);
+}
+
+TEST(ExpressionChecks, expression_batch_keeps_mixed_columns_inside_the_row) {
+    // arrange
+    const std::vector<double> source = {0, 100, 10, 1, 1, 101, 11, 2, 2, 102, 12, 3};
+    const std::string bytes(reinterpret_cast<const char*>(source.data()), source.size() * sizeof(double));
+    class BufferReader final : public DataReader
+    {
+    public:
+        explicit BufferReader(std::string content) :
+            m_content(std::move(content)) {}
+
+        std::size_t read(const std::span<std::byte> destination, const std::size_t offset) const override {
+            // reject a read past the end
+            if (offset >= m_content.size())
+                return 0;
+            // record the largest read the batch requested
+            m_max_request = std::max(m_max_request, destination.size());
+            // clamp the read to the content
+            const std::size_t length = std::min(destination.size(), m_content.size() - offset);
+            // copy the requested range
+            std::memcpy(destination.data(), m_content.data() + offset, length);
+            // return the bytes read
+            return length;
+        }
+
+        [[nodiscard]] std::size_t max_request() const { return m_max_request; }
+
+    private:
+        std::string m_content;
+
+        mutable std::size_t m_max_request = 0;
+    };
+    auto reader = std::make_shared<BufferReader>(bytes);
+    std::vector<View<double>> time_steps;
+    time_steps.emplace_back(source.data() + 3, 3, 4, nullptr, reader, 3 * sizeof(double));
+    Expression<double> time("time", std::move(time_steps), "s");
+    std::vector<View<std::complex<double>>> signal_steps;
+    signal_steps.emplace_back(reinterpret_cast<const std::complex<double>*>(source.data()), 3, 2, nullptr, reader, 0);
+    Expression<std::complex<double>> signal("S11", std::move(signal_steps), "");
+    ExpressionBatch batch;
+    // act
+    batch.add(time);
+    batch.add(signal);
+    batch.materialize();
+    // assert
+    ASSERT_EQ(time.step_data(0).size(), 3);
+    EXPECT_EQ(time.step_data(0)[0], 1.0);
+    EXPECT_EQ(time.step_data(0)[1], 2.0);
+    EXPECT_EQ(time.step_data(0)[2], 3.0);
+    ASSERT_EQ(signal.step_data(0).size(), 3);
+    EXPECT_EQ(signal.step_data(0)[0], std::complex<double>(0, 100));
+    EXPECT_EQ(signal.step_data(0)[1], std::complex<double>(1, 101));
+    EXPECT_EQ(signal.step_data(0)[2], std::complex<double>(2, 102));
+    EXPECT_EQ(reader->max_request(), 96);
+}
+
+TEST(ExpressionChecks, expression_batch_splits_a_column_that_crosses_the_row) {
+    // arrange
+    const std::vector<double> source = {0, 100, 1, 101, 2, 102, 3, 103};
+    const std::string bytes(reinterpret_cast<const char*>(source.data()), source.size() * sizeof(double));
+    class BufferReader final : public DataReader
+    {
+    public:
+        explicit BufferReader(std::string content) :
+            m_content(std::move(content)) {}
+
+        std::size_t read(const std::span<std::byte> destination, const std::size_t offset) const override {
+            // reject a read past the end
+            if (offset >= m_content.size())
+                return 0;
+            // clamp the read to the content
+            const std::size_t length = std::min(destination.size(), m_content.size() - offset);
+            // copy the requested range
+            std::memcpy(destination.data(), m_content.data() + offset, length);
+            // account for the bytes read
+            m_bytes += length;
+            // return the bytes read
+            return length;
+        }
+
+        [[nodiscard]] std::size_t bytes() const { return m_bytes; }
+
+    private:
+        std::string m_content;
+
+        mutable std::size_t m_bytes = 0;
+    };
+    auto reader = std::make_shared<BufferReader>(bytes);
+    std::vector<View<std::complex<double>>> first_steps;
+    first_steps.emplace_back(reinterpret_cast<const std::complex<double>*>(source.data()), 3, 1, nullptr, reader, 0);
+    Expression<std::complex<double>> first("S11", std::move(first_steps), "");
+    std::vector<View<std::complex<double>>> second_steps;
+    second_steps.emplace_back(reinterpret_cast<const std::complex<double>*>(reinterpret_cast<const char*>(source.data()) + 8), 3, 1, nullptr, reader, 8);
+    Expression<std::complex<double>> second("S21", std::move(second_steps), "");
+    ExpressionBatch batch;
+    // act
+    batch.add(second);
+    batch.add(first);
+    batch.materialize();
+    // assert
+    ASSERT_EQ(first.step_data(0).size(), 3);
+    EXPECT_EQ(first.step_data(0)[0], std::complex<double>(0, 100));
+    EXPECT_EQ(first.step_data(0)[1], std::complex<double>(1, 101));
+    EXPECT_EQ(first.step_data(0)[2], std::complex<double>(2, 102));
+    ASSERT_EQ(second.step_data(0).size(), 3);
+    EXPECT_EQ(second.step_data(0)[0], std::complex<double>(100, 1));
+    EXPECT_EQ(second.step_data(0)[1], std::complex<double>(101, 2));
+    EXPECT_EQ(second.step_data(0)[2], std::complex<double>(102, 3));
+    EXPECT_EQ(reader->bytes(), 96);
+}
+
+TEST(ExpressionChecks, short_file_read_never_leaves_a_span_past_the_data) {
+    // arrange
+    const std::vector<double> source = {0, 0, 1, 0, 2, 0};
+    const std::string bytes(reinterpret_cast<const char*>(source.data()), source.size() * sizeof(double));
+    class ShortReader final : public DataReader
+    {
+    public:
+        explicit ShortReader(std::string content) :
+            m_content(std::move(content)) {}
+
+        std::size_t read(const std::span<std::byte> destination, const std::size_t offset) const override {
+            // reject a read past the end
+            if (offset >= m_content.size())
+                return 0;
+            // return a range shorter than the requested one
+            const std::size_t length = std::min<std::size_t>(16, std::min(destination.size(), m_content.size() - offset));
+            // copy the requested range
+            std::memcpy(destination.data(), m_content.data() + offset, length);
+            // return the bytes read
+            return length;
+        }
+
+    private:
+        std::string m_content;
+    };
+    auto reader = std::make_shared<ShortReader>(bytes);
+    std::vector<View<double>> steps;
+    steps.emplace_back(source.data(), 3, 2, nullptr, reader, 0);
+    Expression<double> expr("V1", std::move(steps), "V");
+    // act
+    const auto data = expr.data();
+    // assert
+    EXPECT_TRUE(data.empty());
+    EXPECT_EQ(expr.step_count(), 1);
+    EXPECT_TRUE(expr.step_data(0).empty());
 }
 
 TEST(ExpressionChecks, initialize_handles_strided_step_spanning_multiple_tiles) {
@@ -564,7 +904,7 @@ TEST(ExpressionChecks, constructor_from_data_and_empty_step_slices_yields_zero_s
     // act
     const std::vector<std::pair<size_t, size_t>> empty_slices{};
     Expression<double> expr("V1", std::move(data), empty_slices, "V");
-    // assert: steps are empty but the cached data vector remains accessible
+    // assert
     ASSERT_EQ(expr.step_count(), 0);
     ASSERT_TRUE(expr.step_indices().empty());
     ASSERT_EQ(expr.data().size(), 3);
@@ -576,7 +916,7 @@ TEST(ExpressionChecks, constructor_from_data_and_gap_slices_pins_step_indices_di
     const std::vector<std::pair<size_t, size_t>> slices = {{0, 2}, {5, 7}};
     // act
     Expression<double> expr("V1", std::move(data), slices, "V");
-    // assert: step_indices() recomputes cumulative offsets from step sizes, ignoring gaps
+    // assert
     ASSERT_EQ(expr.step_count(), 2);
     const auto indices = expr.step_indices();
     ASSERT_EQ(indices.size(), 2);

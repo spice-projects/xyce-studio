@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <regex>
+#include <span>
 #include <system_error>
 #ifndef _WIN32
 #include <unistd.h>
@@ -375,9 +376,16 @@ namespace
         return true;
     }
 
-    bool parse_binary_variables(const char* data, const size_t length, const size_t offset, std::vector<std::tuple<int, std::string, VariableType, std::variant<std::monostate, View<double>, View<std::complex<double>>>>>& variables, bool is_complex, const size_t num_points) {
+    bool parse_binary_variables(const char* data, const size_t length, const size_t offset, std::vector<std::tuple<int, std::string, VariableType, std::variant<std::monostate, View<double>, View<std::complex<double>>>>>& variables, bool is_complex, const size_t num_points, const std::shared_ptr<MappedFile>& mapped_file) {
         // number of variables
         const size_t num_variables = variables.size();
+        // build a strided view that reads its samples from the mapped file
+        const auto make_view = [&mapped_file]<typename T>(const T* pointer, const size_t size, const size_t stride) {
+            // byte offset of the view inside the file
+            const auto source_offset = static_cast<size_t>(reinterpret_cast<const char*>(pointer) - mapped_file->data());
+            // return the file backed view
+            return View<T>(pointer, size, stride, nullptr, mapped_file, source_offset);
+        };
         // check we need to read complex numbers from file
         if (is_complex) {
             // validate file length
@@ -391,18 +399,21 @@ namespace
                 int idx = std::get<0>(variable);
                 // parse variable name
                 std::string name = std::get<1>(variable);
+                // reject an index that cannot name a variable slot
+                if (idx < 0 || static_cast<size_t>(idx) >= num_variables)
+                    return false;
                 // check this is the abscissa (always a real number)
                 if (idx == 0) {
                     // cast pointer to double for real abscissa
                     auto ptr = reinterpret_cast<const double*>(base_ptr);
                     // create stride view
-                    std::get<3>(variable) = View(ptr, num_points, 2 * num_variables);
+                    std::get<3>(variable) = make_view(ptr, num_points, 2 * num_variables);
                 }
                 else {
                     // cast pointer for complex variables
                     auto ptr = base_ptr + idx;
                     // create stride view
-                    std::get<3>(variable) = View(ptr, num_points, num_variables);
+                    std::get<3>(variable) = make_view(ptr, num_points, num_variables);
                 }
             }
             return true;
@@ -418,10 +429,13 @@ namespace
             int idx = std::get<0>(variable);
             // parse name
             std::string name = std::get<1>(variable);
+            // reject an index that cannot name a variable slot
+            if (idx < 0 || static_cast<size_t>(idx) >= num_variables)
+                return false;
             // cast pointer
             auto ptr = base_ptr + idx;
             // create stride view
-            std::get<3>(variable) = View(ptr, num_points, num_variables);
+            std::get<3>(variable) = make_view(ptr, num_points, num_variables);
         }
         return true;
     }
@@ -464,7 +478,7 @@ namespace
         return PlotType::UNKNOWN;
     }
 
-    AbscissaScale detect_abscissa_scale(const View<double>& abscissa) {
+    AbscissaScale detect_abscissa_scale(const std::span<const double> abscissa) {
         // logarithmic sweeps require at least three points
         if (abscissa.size() < 3) {
             // insufficient data
@@ -533,8 +547,8 @@ std::optional<std::shared_ptr<XyceOutputFile>> xyce_raw_file_parser(const std::f
     auto start_time = std::chrono::steady_clock::now();
     // log information
     spdlog::info("Parsing Xyce RAW file: {}", filename.string());
-    // create mapped file
-    auto mapped_file = std::make_unique<MappedFile>(filename);
+    // map the payload without prefetching, because a raw file can exceed memory
+    auto mapped_file = std::make_shared<MappedFile>(filename);
     if (!mapped_file->is_valid())
         return {};
     // get data pointer and length
@@ -572,7 +586,7 @@ std::optional<std::shared_ptr<XyceOutputFile>> xyce_raw_file_parser(const std::f
         }
         else {
             // parse binary file
-            if (!parse_binary_variables(data, length, data_offset, block_result->variables, block_result->is_complex, block_result->num_points))
+            if (!parse_binary_variables(data, length, data_offset, block_result->variables, block_result->is_complex, block_result->num_points, mapped_file))
                 break;
             // compute bytes per point
             const size_t bytes_per_point = block_result->is_complex ? num_variables * sizeof(std::complex<double>) : num_variables * sizeof(double);
@@ -617,8 +631,6 @@ std::optional<std::shared_ptr<XyceOutputFile>> xyce_raw_file_parser(const std::f
     // check we found blocks in file
     if (blocks.empty())
         return {};
-    // prefetch the mapped payload into memory, avoids the cold page-fault stall on the first plot
-    mapped_file->prefetch();
     // get first block reference
     auto& first_block = blocks[0];
     // get step count
@@ -639,8 +651,23 @@ std::optional<std::shared_ptr<XyceOutputFile>> xyce_raw_file_parser(const std::f
         if (std::holds_alternative<View<double>>(std::get<3>(first_block.variables[0]))) {
             // get the abscissa view
             const auto& abscissa_view = std::get<View<double>>(std::get<3>(first_block.variables[0]));
-            // detect the scale from the abscissa density
-            abscissa_scale = detect_abscissa_scale(abscissa_view);
+            // cap the probe so a huge sweep never reads its whole payload at open
+            constexpr size_t ABSCISSA_PROBE_POINTS = 1024;
+            // bytes the scale probe may read
+            constexpr size_t ABSCISSA_PROBE_BYTES = 4 * 1024 * 1024;
+            // bytes one abscissa row occupies
+            const size_t row_bytes = abscissa_view.stride() * sizeof(double);
+            // samples the byte budget allows
+            const size_t budget_samples = row_bytes > 0 ? std::max<size_t>(3, ABSCISSA_PROBE_BYTES / row_bytes) : 3;
+            // samples the scale probe reads
+            const size_t probe_count = std::min(abscissa_view.size(), std::min(ABSCISSA_PROBE_POINTS, budget_samples));
+            // build a view over the probed prefix
+            std::vector<View<double>> probe_steps;
+            probe_steps.emplace_back(abscissa_view.data(), probe_count, abscissa_view.stride(), nullptr, abscissa_view.reader(), abscissa_view.source_offset());
+            // materialize the probed prefix through the backing reader
+            Expression<double> probe("abscissa", std::move(probe_steps), "");
+            // detect the scale from the abscissa prefix
+            abscissa_scale = detect_abscissa_scale(probe.data());
         }
     }
     // check first block number of points in expressions

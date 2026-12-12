@@ -88,6 +88,8 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: 13.3
       VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.vcpkg-cache,readwrite'
       CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_VERSION: 4.14.4
+      CCACHE_SHA256: de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72
       LLVM_PROFILE_FILE: ${{ github.workspace }}/coverage-%p.profraw
     steps:
       - uses: actions/checkout@v7
@@ -97,8 +99,14 @@ jobs:
         if: matrix.enable
         run: |
           mkdir -p .vcpkg-cache
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install ccache
-          ccache --max-size 2G
+          mkdir -p "$RUNNER_TEMP/ccache-bin"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/ccache.tar.gz" "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/ccache-${CCACHE_VERSION}-darwin.tar.gz"
+          echo "${CCACHE_SHA256}  $RUNNER_TEMP/ccache.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/ccache.tar.gz" -C "$RUNNER_TEMP"
+          cp "$RUNNER_TEMP/ccache-${CCACHE_VERSION}-darwin/ccache" "$RUNNER_TEMP/ccache-bin/ccache"
+          echo "$RUNNER_TEMP/ccache-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/ccache-bin/ccache" --version
+          "$RUNNER_TEMP/ccache-bin/ccache" --max-size 2G
           sudo xcode-select --switch "$(ls -d /Applications/Xcode_[0-9]*.app | grep -v beta | sort -V | tail -n 1)"
 
       - name: toolchain, vcpkg, caches, configure and build

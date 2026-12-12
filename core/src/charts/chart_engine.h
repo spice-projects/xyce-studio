@@ -173,6 +173,9 @@ private:
 
     Series m_series;
 
+    // complex selections waiting for a selected step before their derived traces resolve
+    std::set<std::string> m_pending_expressions;
+
     std::set<size_t> m_selected_steps = {0};
 
     size_t m_next_color_index = 0;
