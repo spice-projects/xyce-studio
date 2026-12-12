@@ -275,6 +275,55 @@ class ChartsPanelChecks(unittest.TestCase):
             app.get_by_id("step_tool_cancel").click()
             app.get_by_id("step_tool_check_0").wait_for_gone()
 
+    def test_a_stepped_std_prn_dataset_opens_all_steps(self) -> None:
+        # arrange: a standalone STD prn whose sibling res names the steps
+        dataset = Path(__file__).resolve().parent / "fixtures" / "dc-stepped-01.prn"
+        with TestSession(launch(args=["--dataset", str(dataset)]), self.id()) as app:
+            chart = app.get_by_id("charts_view")
+            chart.wait_for_exists()
+            expect(chart).to_have_name("1 line chart")
+            # act: open the step tool through the chart action
+            chart.click("chart-0-step-tool")
+            # assert: both steps are present
+            app.get_by_id("step_tool_check_0").wait_for_exists()
+            app.get_by_id("step_tool_check_1").wait_for_exists()
+            expect(app.get_by_id("step_tool_count")).to_have_name("Selected 2 / 2")
+            app.get_by_id("step_tool_cancel").click()
+            app.get_by_id("step_tool_check_0").wait_for_gone()
+
+    def test_a_stepped_std_prn_without_res_still_opens_all_steps(self) -> None:
+        # arrange: a standalone STD prn whose Index restarts carry the steps
+        dataset = Path(__file__).resolve().parent / "fixtures" / "dc-stepped-no-res-01.prn"
+        with TestSession(launch(args=["--dataset", str(dataset)]), self.id()) as app:
+            chart = app.get_by_id("charts_view")
+            chart.wait_for_exists()
+            expect(chart).to_have_name("1 line chart")
+            # act: open the step tool through the chart action
+            chart.click("chart-0-step-tool")
+            # assert: the Index restarts alone recover both steps
+            app.get_by_id("step_tool_check_0").wait_for_exists()
+            app.get_by_id("step_tool_check_1").wait_for_exists()
+            expect(app.get_by_id("step_tool_count")).to_have_name("Selected 2 / 2")
+            app.get_by_id("step_tool_cancel").click()
+            app.get_by_id("step_tool_check_0").wait_for_gone()
+
+    def test_a_stepped_prn_takes_its_steps_from_the_res(self) -> None:
+        # arrange: a NOINDEX prn whose only step marker is the sibling res
+        dataset = Path(__file__).resolve().parent / "fixtures" / "dc-stepped-res-only-01.prn"
+        with TestSession(launch(args=["--dataset", str(dataset)]), self.id()) as app:
+            chart = app.get_by_id("charts_view")
+            chart.wait_for_exists()
+            expect(chart).to_have_name("1 line chart")
+            # act: open the step tool through the chart action
+            chart.click("chart-0-step-tool")
+            # assert: the res count splits the three steps
+            app.get_by_id("step_tool_check_0").wait_for_exists()
+            app.get_by_id("step_tool_check_1").wait_for_exists()
+            app.get_by_id("step_tool_check_2").wait_for_exists()
+            expect(app.get_by_id("step_tool_count")).to_have_name("Selected 3 / 3")
+            app.get_by_id("step_tool_cancel").click()
+            app.get_by_id("step_tool_check_0").wait_for_gone()
+
     def test_closing_the_active_dataset_selects_its_neighbour(self) -> None:
         # arrange: two dataset tabs where the second is active
         dataset = Path(__file__).resolve().parent / "fixtures" / "tran-simple-01.csv"
