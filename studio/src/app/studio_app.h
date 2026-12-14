@@ -22,6 +22,7 @@ namespace albor
 
 namespace studio
 {
+    class LiveBridge;
     class SchematicSession;
 
     // owns the shell windows and their presenters, and runs the Albor event loop
@@ -31,7 +32,7 @@ namespace studio
         // the factory the application builds a shell with, which a test substitutes
         using ShellFactory = std::function<std::unique_ptr<ShellWindow>(PluginConfig&, albor::Application&, std::unique_ptr<NetlistSource>)>;
 
-        StudioApp(PluginConfig config, albor::Application& application, ShellFactory factory, std::shared_ptr<SchematicSession> schematic = nullptr);
+        StudioApp(PluginConfig config, albor::Application& application, ShellFactory factory, std::shared_ptr<SchematicSession> schematic = nullptr, bool live_bridge = false);
 
         StudioApp(const StudioApp&) = delete;
 
@@ -87,5 +88,11 @@ namespace studio
 
         // the shell windows the application keeps alive
         WindowSet m_windows;
+
+        // whether the live bridge starts with the run
+        bool m_live_bridge_enabled = false;
+
+        // the loopback server that publishes the live datasets
+        std::unique_ptr<LiveBridge> m_live_bridge;
     };
 } // namespace studio

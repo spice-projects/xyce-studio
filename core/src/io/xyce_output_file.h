@@ -70,6 +70,9 @@ public:
 
     [[nodiscard]] const std::vector<std::vector<std::string>>& suggested_plots() const;
 
+    // report whether a private run directory owns this file
+    [[nodiscard]] bool has_temp_output_directory() const;
+
     // set the title for .prn outputs that carry no analysis header
     void set_title(std::string title);
 

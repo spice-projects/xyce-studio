@@ -40,6 +40,7 @@ environment; the harness only supplies the session.
 | `XYCE_STUDIO_APPEARANCE=dark` / `light` | forces the theme scheme at window creation, so appearance scenarios run without changing the desktop (automation builds) |
 | `XDG_CONFIG_HOME=<dir>` | isolates or shares the persisted configuration across launches; the app checks it first on every platform |
 | `TMPDIR` / `TEMP` / `TMP` | selects the root the private run directories land in |
+| `XYCE_STUDIO_IPC=0` | disables the loopback live bridge, which publishes the loaded datasets to the Python client |
 
 ## Fake simulator
 
@@ -549,6 +550,48 @@ with TestSession(launch(args=["--dataset", str(dataset)]), self.id()) as app:
   covered by the view unit tests (`StudioFourierResultsViewChecks`), not by the
   scenarios; a scenario only needs `chart`/`table` presence and names.
 
+### Read the live bridge (from `live_bridge_test.py`)
+
+The application publishes a discovery record per process under
+`<XDG_CONFIG_HOME>/xyce-studio/ipc/<pid>.json`; the record names the loopback
+endpoint and the bearer token. Query the bridge with the standard library, then
+validate the NPY chunk the array route serves:
+
+```python
+with tempfile.TemporaryDirectory() as scratch:
+    config = Path(scratch) / "config"
+    with TestSession(launch(args=["--dataset", str(dataset)], env={"XDG_CONFIG_HOME": str(config)}), self.id()) as app:
+        ipc = config / "xyce-studio" / "ipc"
+        app.wait_for_condition(lambda: ipc.exists() and len(list(ipc.glob("*.json"))) == 1, timeout=10.0, message="expected the live bridge discovery record")
+        record = json.loads(next(ipc.glob("*.json")).read_text())
+        authorization = "Bearer " + record["token"]
+        request = urllib.request.Request(record["endpoint"] + "/v1/windows", headers={"Authorization": authorization})
+        with urllib.request.urlopen(request, timeout=5.0) as response:
+            windows = json.loads(response.read())
+        window = windows["windows"][0]
+        datasets_request = urllib.request.Request(f"{record['endpoint']}/v1/windows/{window['id']}/datasets", headers={"Authorization": authorization})
+        with urllib.request.urlopen(datasets_request, timeout=5.0) as response:
+            descriptor = json.loads(response.read())["datasets"][0]
+        array_request = urllib.request.Request(f"{record['endpoint']}/v1/windows/{window['id']}/datasets/{descriptor['id']}/arrays/{descriptor['expressions'][0]['key']}?revision={descriptor['revision']}&offset=0&count=3", headers={"Authorization": authorization})
+        with urllib.request.urlopen(array_request, timeout=5.0) as response:
+            payload = response.read()
+        self.assertEqual(payload[:6], b"\x93NUMPY")
+```
+
+- The bridge starts by default; `XYCE_STUDIO_IPC=0` disables it, and the test
+  asserts no `ipc` directory appears.
+- `XYCE_STUDIO_IPC_DIR` points the Python client at another discovery directory;
+  the app itself follows `XDG_CONFIG_HOME`.
+- The run scenario proves temp-run access: the dataset descriptor carries
+  `"source": {"temp": true}` while the private run directory is live.
+- The FFT scenario proves in-memory access: the FFT tab carries an empty
+  `source.file` and still serves arrays.
+- The `.FOUR` scenario reads `/fourier` and asserts the table blocks.
+- A request without the token returns `401`; a stale revision returns `409`.
+- Parse NPY payloads with `struct` and `array`; the scenarios do not depend on
+  NumPy.
+- The live bridge protocol is documented in `docs/development/ipc-protocol.md`.
+
 ## Conventions
 
 - Every scenario starts with `# arrange`, uses `# step` for each interaction
@@ -564,7 +607,7 @@ with TestSession(launch(args=["--dataset", str(dataset)]), self.id()) as app:
   `XYCE_FAKE_*` variables; never write a platform-specific shell script.
 - Native panels and context menus are not reachable by automation; use the
   startup overrides and the semantic actions the views expose instead.
-- Tests must not perform any real network I/O; the embedded automation host is
-  the only allowed endpoint.
+- Tests must not perform external network I/O; the embedded automation host and
+  the application's own loopback live bridge are the only allowed endpoints.
 - Do not document the harness API here. It is owned by Albor; update
   `tools/automation-harness` and its `docs/automation.md` upstream instead.

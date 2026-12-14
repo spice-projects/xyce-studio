@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -218,11 +219,153 @@ TEST(StudioChartsPresenterChecks, a_fourier_output_opens_as_its_results_table) {
     EXPECT_EQ(presenter.dataset_title(0), "FOUR: 1000 Hz");
     // assert: the table lists the blocks the file carries
     EXPECT_EQ(results.block_count(), 1U);
+    // assert: the live bridge lists the dataset and serves its Fourier tables
+    const std::vector<studio::LiveDatasetDescriptor> descriptors = presenter.live_datasets();
+    ASSERT_EQ(descriptors.size(), 1U);
+    EXPECT_TRUE(descriptors[0].fourier_available);
+    const std::optional<std::vector<fourier::SignalTable>> tables = presenter.live_fourier_tables(descriptors[0].id);
+    ASSERT_TRUE(tables.has_value());
+    ASSERT_EQ(tables->size(), 1U);
+    EXPECT_EQ(tables->front().signal, "V(1)");
     // act: close the dataset
     presenter.close_dataset(0);
     // assert: the table surface is no longer active and holds no block
     EXPECT_FALSE(presenter.fourier_active());
     EXPECT_EQ(results.block_count(), 0U);
+    // release the scratch file
+    std::filesystem::remove_all(root, error);
+}
+
+TEST(StudioChartsPresenterChecks, a_loaded_dataset_is_listed_with_its_signals) {
+    // arrange: a parsed csv dataset with one signal
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "presenter-live-list";
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+    std::filesystem::create_directories(root, error);
+    const std::filesystem::path dataset = root / "run.csv";
+    {
+        std::ofstream file(dataset);
+        file << "TIME,V(1)\n0,0\n1,1\n2,2\n";
+    }
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    studio::ChartView view(&engine, &text);
+    studio::FourierResultsView results(&engine, &text);
+    studio::ChartsPresenter presenter(view, results, text);
+    ASSERT_TRUE(presenter.show_file(dataset));
+    // act: list the datasets the live bridge serves
+    const std::vector<studio::LiveDatasetDescriptor> descriptors = presenter.live_datasets();
+    // assert: the listing names the dataset, its abscissa and its signal
+    ASSERT_EQ(descriptors.size(), 1U);
+    EXPECT_EQ(descriptors[0].id, presenter.active_dataset_id());
+    EXPECT_EQ(descriptors[0].title, "run");
+    EXPECT_EQ(descriptors[0].revision, 1U);
+    EXPECT_EQ(descriptors[0].abscissa.name, "TIME");
+    EXPECT_EQ(descriptors[0].abscissa.unit, "s");
+    EXPECT_EQ(descriptors[0].abscissa.samples, 3U);
+    ASSERT_EQ(descriptors[0].expressions.size(), 1U);
+    EXPECT_EQ(descriptors[0].expressions[0].name, "V(1)");
+    EXPECT_EQ(descriptors[0].expressions[0].unit, "V");
+    EXPECT_FALSE(descriptors[0].expressions[0].complex);
+    EXPECT_EQ(descriptors[0].expressions[0].samples, 3U);
+    EXPECT_EQ(descriptors[0].step_count, 1U);
+    ASSERT_EQ(descriptors[0].charts.size(), 1U);
+    EXPECT_EQ(descriptors[0].charts[0].steps, std::vector<std::size_t>{0});
+    // release the scratch file
+    std::filesystem::remove_all(root, error);
+}
+
+TEST(StudioChartsPresenterChecks, the_live_snapshot_materializes_the_values) {
+    // arrange: a parsed csv dataset with one signal
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "presenter-live-snapshot";
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+    std::filesystem::create_directories(root, error);
+    const std::filesystem::path dataset = root / "run.csv";
+    {
+        std::ofstream file(dataset);
+        file << "TIME,V(1)\n0,0\n1,1\n2,2\n";
+    }
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    studio::ChartView view(&engine, &text);
+    studio::FourierResultsView results(&engine, &text);
+    studio::ChartsPresenter presenter(view, results, text);
+    ASSERT_TRUE(presenter.show_file(dataset));
+    const std::vector<studio::LiveDatasetDescriptor> descriptors = presenter.live_datasets();
+    ASSERT_EQ(descriptors.size(), 1U);
+    // act: materialize the dataset at the revision the listing read
+    const std::optional<studio::LiveDatasetSnapshot> snapshot = presenter.live_dataset_snapshot(descriptors[0].id, descriptors[0].revision);
+    // assert: the snapshot carries the abscissa and signal values
+    ASSERT_TRUE(snapshot.has_value());
+    ASSERT_EQ(snapshot->expressions.size(), 1U);
+    const std::span<const double> abscissa = std::get<std::span<const double>>(snapshot->abscissa.values);
+    const std::span<const double> signal = std::get<std::span<const double>>(snapshot->expressions[0].values);
+    ASSERT_EQ(abscissa.size(), 3U);
+    ASSERT_EQ(signal.size(), 3U);
+    EXPECT_DOUBLE_EQ(abscissa[2], 2.0);
+    EXPECT_DOUBLE_EQ(signal[2], 2.0);
+    // assert: a stale revision names no snapshot
+    EXPECT_FALSE(presenter.live_dataset_snapshot(descriptors[0].id, descriptors[0].revision + 1).has_value());
+    // act: close the dataset while the snapshot is still read
+    presenter.close_dataset(0);
+    // assert: the snapshot keeps the materialized values alive
+    EXPECT_DOUBLE_EQ(signal[2], 2.0);
+    // release the scratch file
+    std::filesystem::remove_all(root, error);
+}
+
+TEST(StudioChartsPresenterChecks, a_new_expression_bumps_the_dataset_revision) {
+    // arrange: a parsed dataset whose chart resolves a new expression
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "presenter-live-expression";
+    std::error_code error;
+    std::filesystem::remove_all(root, error);
+    std::filesystem::create_directories(root, error);
+    const std::filesystem::path dataset = root / "run.csv";
+    {
+        std::ofstream file(dataset);
+        file << "TIME,V(1),V(2)\n0,0,1\n1,1,2\n2,2,3\n";
+    }
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    studio::ChartView view(&engine, &text);
+    studio::FourierResultsView results(&engine, &text);
+    studio::ChartsPresenter presenter(view, results, text);
+    ASSERT_TRUE(presenter.show_file(dataset));
+    const std::vector<studio::LiveDatasetDescriptor> before = presenter.live_datasets();
+    ASSERT_EQ(before.size(), 1U);
+    const int dataset_id = before[0].id;
+    const std::uint64_t revision = before[0].revision;
+    ASSERT_EQ(before[0].expressions.size(), 2U);
+    // act: resolve a custom expression, which the manager appends
+    const std::optional<studio::PlotExpression> resolved = presenter.resolve_plot_expression(0, "V(1) * 2");
+    // assert: the expression is listed and the revision changed
+    ASSERT_TRUE(resolved.has_value());
+    const std::vector<studio::LiveDatasetDescriptor> after = presenter.live_datasets();
+    ASSERT_EQ(after.size(), 1U);
+    ASSERT_EQ(after[0].expressions.size(), 3U);
+    EXPECT_EQ(after[0].expressions[2].name, resolved->name);
+    EXPECT_NE(after[0].revision, revision);
+    // assert: the old snapshot no longer matches and the fresh one lists the expression
+    EXPECT_FALSE(presenter.live_dataset_snapshot(dataset_id, revision).has_value());
+    const std::optional<studio::LiveDatasetSnapshot> snapshot = presenter.live_dataset_snapshot(dataset_id, after[0].revision);
+    ASSERT_TRUE(snapshot.has_value());
+    EXPECT_EQ(snapshot->expressions.size(), 3U);
+    // act: apply a second new expression through the plot selection
+    ASSERT_TRUE(presenter.apply_plot_selection(0, {"V(1) * 3", "V(2)"}));
+    // assert: the applied expression bumps the revision and rejects the previous snapshot
+    const std::vector<studio::LiveDatasetDescriptor> selected = presenter.live_datasets();
+    ASSERT_EQ(selected.size(), 1U);
+    ASSERT_EQ(selected[0].expressions.size(), 4U);
+    EXPECT_NE(selected[0].revision, after[0].revision);
+    EXPECT_FALSE(presenter.live_dataset_snapshot(dataset_id, after[0].revision).has_value());
+    // act: apply a valid expression followed by a refused one
+    EXPECT_FALSE(presenter.apply_plot_selection(0, {"V(1) * 4", "bad("}));
+    // assert: the expression the failed selection appended still bumps the revision
+    const std::vector<studio::LiveDatasetDescriptor> failed = presenter.live_datasets();
+    ASSERT_EQ(failed.size(), 1U);
+    EXPECT_EQ(failed[0].expressions.size(), 5U);
+    EXPECT_NE(failed[0].revision, selected[0].revision);
     // release the scratch file
     std::filesystem::remove_all(root, error);
 }
@@ -853,6 +996,9 @@ TEST(StudioChartsPresenterChecks, a_first_run_without_plot_directives_opens_an_e
     const auto first = presenter.plot_selection(0);
     ASSERT_TRUE(first.has_value());
     EXPECT_TRUE(std::none_of(first->expressions.begin(), first->expressions.end(), [](const studio::PlotExpression& expression) { return expression.selected; }));
+    const int dataset_id = presenter.active_dataset_id();
+    const std::optional<std::uint64_t> first_revision = presenter.live_dataset_revision(dataset_id);
+    ASSERT_TRUE(first_revision.has_value());
     // act: choose a signal the way the plot dialog does
     ASSERT_TRUE(presenter.apply_plot_selection(0, {"V(1)"}));
     // act: replace the produced file with a second run's data
@@ -862,6 +1008,11 @@ TEST(StudioChartsPresenterChecks, a_first_run_without_plot_directives_opens_an_e
     }
     // act: show the second run
     ASSERT_EQ(presenter.show_run_output(output, nullptr).outcome, studio::RunOutputOutcome::Primary);
+    // assert: the adopted primary carries a new revision the old snapshot cannot satisfy
+    const std::optional<std::uint64_t> second_revision = presenter.live_dataset_revision(dataset_id);
+    ASSERT_TRUE(second_revision.has_value());
+    EXPECT_NE(*second_revision, *first_revision);
+    EXPECT_FALSE(presenter.live_dataset_snapshot(dataset_id, *first_revision).has_value());
     // assert: the chosen signal survives on the same single chart
     ASSERT_EQ(presenter.chart_count(), 1U);
     const auto second = presenter.plot_selection(0);

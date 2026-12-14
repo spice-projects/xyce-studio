@@ -16,6 +16,7 @@
 #include "charts/fourier_results.h"
 #include "charts/plot_selection.h"
 #include "charts/step_tool.h"
+#include "ipc/live_data.h"
 #include "presenters/run_output.h"
 
 class XyceOutputFile;
@@ -116,7 +117,7 @@ namespace studio
         [[nodiscard]] std::optional<PlotSelectionState> plot_selection(std::size_t chart_index) const;
 
         // resolve a custom expression against the active dataset, nothing when it does not parse
-        [[nodiscard]] std::optional<PlotExpression> resolve_plot_expression(std::size_t chart_index, const std::string& expression) const;
+        [[nodiscard]] std::optional<PlotExpression> resolve_plot_expression(std::size_t chart_index, const std::string& expression);
 
         // apply the accepted expression names to one chart, returning false when a name does not resolve
         bool apply_plot_selection(std::size_t chart_index, const std::vector<std::string>& names);
@@ -144,6 +145,18 @@ namespace studio
 
         // hand out the dataset title the shell may show
         [[nodiscard]] const std::string& title() const;
+
+        // list the open datasets as the live bridge describes them
+        [[nodiscard]] std::vector<LiveDatasetDescriptor> live_datasets() const;
+
+        // materialize one dataset at the revision the bridge read
+        [[nodiscard]] std::optional<LiveDatasetSnapshot> live_dataset_snapshot(int dataset_id, std::uint64_t revision);
+
+        // hand out the current content revision of one dataset
+        [[nodiscard]] std::optional<std::uint64_t> live_dataset_revision(int dataset_id) const;
+
+        // hand out the Fourier tables of one dataset
+        [[nodiscard]] std::optional<std::vector<fourier::SignalTable>> live_fourier_tables(int dataset_id) const;
 
     private:
         // the role a dataset plays in the tab set
@@ -190,6 +203,9 @@ namespace studio
             // the title the tab shows
             std::string title;
 
+            // the content revision the live bridge reads snapshots at
+            std::uint64_t content_revision = 0;
+
             // whether the tab carries a close affordance
             bool closable = true;
         };
@@ -223,6 +239,9 @@ namespace studio
         // make a title unique among the open tabs
         [[nodiscard]] std::string unique_title(const std::string& base, const DatasetState* exclude = nullptr) const;
 
+        // describe one dataset as the live bridge lists it
+        [[nodiscard]] LiveDatasetDescriptor live_dataset_descriptor(const DatasetState& state) const;
+
         // publish the active dataset summary and palette to the view
         void publish_scene();
 
@@ -255,6 +274,9 @@ namespace studio
 
         // the next dataset identity
         int m_next_dataset_id = 1;
+
+        // the next content revision the live bridge observes
+        std::uint64_t m_next_content_revision = 0;
 
         // the logical panel size the active scene was laid out for
         float m_view_width = 800.0f;

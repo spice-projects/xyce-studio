@@ -87,6 +87,20 @@ which the debug preset builds beside the test binary; the KiCad plugin mode
 scenario requires `pynng` (`pip install pynng`) and the chart scenarios use
 Pillow (`pip install pillow`) to compare captured frames.
 
+## Python client tests
+
+The live bridge client lives under `python/` and depends only on the standard
+library and NumPy:
+
+```bash
+python3 -m venv .venv-python
+.venv-python/bin/pip install -e python
+.venv-python/bin/python -m unittest discover -s tests/python -p '*_test.py'
+```
+
+The client tests use a fake loopback server; the real bridge is covered by the
+`tests_studio/live_bridge_test.py` scenarios.
+
 ## Build the KiCad plugin package
 
 ```bash

@@ -13,6 +13,8 @@ class XyceOutputFile;
 
 namespace studio
 {
+    class LiveWindow;
+
     // one shell window as the application tracks it, which a test substitutes without the window toolkit
     class ShellWindow
     {
@@ -39,6 +41,9 @@ namespace studio
 
         // install the sink the chart new window command reaches
         virtual void set_on_new_window(std::function<void(std::shared_ptr<XyceOutputFile>, ChartKind, std::string)> handler) = 0;
+
+        // hand out the live bridge view of this shell, null when the shell serves no data
+        [[nodiscard]] virtual LiveWindow* live_window() { return nullptr; }
 
         // close the window the shell owns, which the application tears down
         virtual void request_close() = 0;

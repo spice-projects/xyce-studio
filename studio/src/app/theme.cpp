@@ -63,19 +63,19 @@ namespace
                 if (route.application != &application || !(route.handle == changed))
                     continue;
                 // a controller the view released has no theme to reinstall
-                const std::shared_ptr<albor::ThemeController> controller = route.controller.lock();
-                if (controller == nullptr)
+                const std::shared_ptr<albor::ThemeController> locked_controller = route.controller.lock();
+                if (locked_controller == nullptr)
                     return;
                 // an unchanged report leaves the installed theme alone
                 if (changed_appearance == route.appearance)
                     return;
                 route.appearance = changed_appearance;
                 // the accents follow the system accent, which rebuilds both schemes
-                controller->set_accents(light_accents(changed_appearance.accent), dark_accents(changed_appearance.accent));
+                locked_controller->set_accents(light_accents(changed_appearance.accent), dark_accents(changed_appearance.accent));
                 // the scheme follows the report, which reinstalls the selected theme
-                controller->set_scheme(changed_appearance.scheme);
+                locked_controller->set_scheme(changed_appearance.scheme);
                 // the window background follows the surface the theme resolved
-                application.set_window_background(changed, controller->theme().surface());
+                application.set_window_background(changed, locked_controller->theme().surface());
                 return;
             }
         });

@@ -59,7 +59,7 @@ jobs:
           - preset: coverage
             enable: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
             # source-based coverage is llvm-only, so the coverage job pins clang instead of the image gcc
-            extra-configure: -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18
+            extra-configure: -DCMAKE_CXX_COMPILER=clang++-18
     env:
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.vcpkg-cache,readwrite'
@@ -93,6 +93,13 @@ jobs:
       - name: unit tests
         if: matrix.enable
         run: xvfb-run -a ./.build-${{ matrix.preset }}/tests/xyce-studio-tests
+
+      - name: python client tests
+        if: matrix.enable && matrix.preset == 'release'
+        run: |
+          python3 -m venv .venv-python
+          .venv-python/bin/pip install -e python
+          .venv-python/bin/python -m unittest discover -s tests/python -p '*_test.py'
 
       - name: link boundary (release)
         if: matrix.enable && matrix.preset == 'release'

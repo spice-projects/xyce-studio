@@ -71,6 +71,7 @@ __pycache__/
 .coverage
 *.egg-info/
 .venv/
+.venv-python/
 
 # Local environment file (use template.env as a reference)
 .env
