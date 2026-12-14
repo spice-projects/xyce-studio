@@ -59,7 +59,7 @@ jobs:
           - preset: coverage
             enable: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
             # source-based coverage is llvm-only, so the coverage job pins clang instead of the image gcc
-            extra-configure: -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18
+            extra-configure: -DCMAKE_CXX_COMPILER=clang++-18
     env:
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_BINARY_SOURCES: 'clear;files,${{ github.workspace }}/.vcpkg-cache,readwrite'

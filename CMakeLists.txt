@@ -64,6 +64,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # the compiler contract is one target, so the studio tree cannot drift from the framework it builds on
 add_library(xyce-build-flags INTERFACE)
 
+# probe an optional diagnostic before adding it, so an older clang does not warn about the flag itself
+include(CheckCXXCompilerFlag)
+
 if(MSVC)
     # msvc has no -W flags, so /W4 is the closest strictness and the conformance switches pin the standard it answers
     target_compile_options(xyce-build-flags INTERFACE /W4 /permissive- /Zc:__cplusplus /EHsc /utf-8)
@@ -74,9 +77,12 @@ else()
     target_compile_options(xyce-build-flags INTERFACE
         -Wall -Wextra -Wpedantic -Wshadow -Wmissing-field-initializers
         -Wconversion -Wsign-conversion)
-    # a designated initializer that omits a field is the aggregate counterpart of the same rule, which only clang states
+    # a designated initializer that omits a field is the aggregate counterpart of the same rule, which newer clang states
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-        target_compile_options(xyce-build-flags INTERFACE -Wmissing-designated-field-initializers)
+        check_cxx_compiler_flag(-Wmissing-designated-field-initializers XYCE_HAS_MISSING_DESIGNATED_FIELD_INITIALIZERS)
+        if(XYCE_HAS_MISSING_DESIGNATED_FIELD_INITIALIZERS)
+            target_compile_options(xyce-build-flags INTERFACE -Wmissing-designated-field-initializers)
+        endif()
     endif()
 endif()
 

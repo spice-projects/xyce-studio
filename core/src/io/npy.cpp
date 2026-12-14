@@ -60,8 +60,8 @@ namespace
         return payload;
     }
 
-    // append one double in the byte order the descriptor names
-    void append_double(std::vector<std::byte>& target, const double value) {
+    // append one double in the byte order the descriptor names, which only a big-endian host calls
+    [[maybe_unused]] void append_double(std::vector<std::byte>& target, const double value) {
         // the bytes of the value
         std::array<std::byte, sizeof(double)> bytes{};
         // copy the native representation
