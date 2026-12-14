@@ -36,7 +36,8 @@ everything in this guide applies to both unless explicitly noted.
 6. [Simulation Output Files](output-files.md)
 7. [Viewing Results](charts.md)
    - [Smith charts and Touchstone files](charts.md#smith-charts-and-touchstone-files)
-8. [Troubleshooting](troubleshooting.md)
+8. [Jupyter Notebooks](jupyter.md) — live datasets in Python
+9. [Troubleshooting](troubleshooting.md)
 
 ## A typical workflow
 

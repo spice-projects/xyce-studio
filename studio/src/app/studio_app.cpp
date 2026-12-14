@@ -11,12 +11,18 @@
 
 #include "albor/application/application.h"
 #include "app/schematic_session.h"
+#include "ipc/live_bridge.h"
 
-studio::StudioApp::StudioApp(PluginConfig config, albor::Application& application, ShellFactory factory, std::shared_ptr<SchematicSession> schematic) :
-    m_application(application), m_factory(std::move(factory)), m_schematic(std::move(schematic)), m_plugin_config(std::move(config)), m_windows([this](std::function<void()> task) {
+studio::StudioApp::StudioApp(PluginConfig config, albor::Application& application, ShellFactory factory, std::shared_ptr<SchematicSession> schematic, const bool live_bridge) :
+    m_application(application),
+    m_factory(std::move(factory)),
+    m_schematic(std::move(schematic)),
+    m_plugin_config(std::move(config)),
+    m_windows([this](std::function<void()> task) {
         // the release waits for the close dispatch to return, and never outlives the app
         (void)m_application.post(std::move(task), m_lifetime.token());
-    }) {}
+    }),
+    m_live_bridge_enabled(live_bridge) {}
 
 studio::StudioApp::~StudioApp() {
     // the handler captures this app, so it must not outlive it
@@ -58,6 +64,42 @@ int studio::StudioApp::run() {
         // the datasets the command line named open as tabs
         primary->show_startup_datasets(m_startup_datasets);
     }
+    // the live bridge publishes the windows and datasets to the Python client
+    if (m_live_bridge_enabled) {
+        // the dispatcher posts through the application, which outlives this app
+        m_live_bridge = std::make_unique<LiveBridge>(
+            [application = &m_application, token = m_lifetime.token()](std::function<void()> task) {
+                // a task posted after the app expired is dropped
+                if (token.expired())
+                    return;
+                // post the task onto the ui thread
+                (void)application->post(std::move(task), token);
+            },
+            [this] {
+                // the windows the bridge may read, always on the ui thread
+                std::vector<LiveWindow*> windows;
+                // collect every shell that serves live data
+                for (std::size_t index = 0; index < m_windows.size(); ++index) {
+                    // a shell that closed serves nothing
+                    ShellWindow* shell = m_windows.at(index);
+                    // keep the live view the shell exposes
+                    if (shell != nullptr) {
+                        // the live view of the shell
+                        LiveWindow* live = shell->live_window();
+                        // a shell without live data is skipped
+                        if (live != nullptr)
+                            windows.push_back(live);
+                    }
+                }
+                // hand out the windows
+                return windows;
+            });
+        // a refused bridge leaves the shell running without it
+        if (!m_live_bridge->start()) {
+            spdlog::warn("Live bridge could not start; the Python client is unavailable");
+            m_live_bridge.reset();
+        }
+    }
     // every window reports its close before the shell is released
     m_application.set_closed_handler([this](const albor::WindowHandle handle) { on_window_closed(handle); });
     // the automation harness ends the run by creating the file it named
@@ -76,6 +118,11 @@ int studio::StudioApp::run() {
     // the timer must not outlive the run it ends
     if (stop_timer != 0)
         m_application.timers().cancel(stop_timer);
+    // stop the bridge before the windows are released
+    if (m_live_bridge != nullptr) {
+        m_live_bridge->stop();
+        m_live_bridge.reset();
+    }
     // hand back the exit code the run produced
     return exit_code;
 }

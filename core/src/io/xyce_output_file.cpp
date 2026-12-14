@@ -76,6 +76,8 @@ const std::unordered_map<std::string, std::string>& XyceOutputFile::metadata() c
 
 const std::vector<std::vector<std::string>>& XyceOutputFile::suggested_plots() const { return m_suggested_plots; }
 
+bool XyceOutputFile::has_temp_output_directory() const { return m_temp_output_directory != nullptr; }
+
 void XyceOutputFile::set_title(std::string title) { m_title = std::move(title); }
 
 void XyceOutputFile::set_temp_output_directory(std::shared_ptr<TempOutputDirectory> directory) {

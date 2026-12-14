@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 
 class PluginConfig
@@ -31,6 +32,9 @@ public:
 
     // search standard directories and PATH for a Xyce executable
     [[nodiscard]] static std::string discover_xyce_executable();
+
+    // resolve the directory the configuration and runtime discovery files live in
+    [[nodiscard]] static std::filesystem::path config_directory();
 
 private:
     std::string m_xyce_executable_path;

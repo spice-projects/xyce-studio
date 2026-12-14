@@ -68,7 +68,9 @@ nav:
       - The .PLOT Directive: user-guide/plot-directive.md
       - Simulation Output Files: user-guide/output-files.md
       - Viewing Results: user-guide/charts.md
+      - Jupyter Notebooks: user-guide/jupyter.md
       - Troubleshooting: user-guide/troubleshooting.md
       - FAQ: faq.md
   - Development:
       - Building from Source: development/building.md
+      - Live Bridge Protocol: development/ipc-protocol.md

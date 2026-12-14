@@ -2,10 +2,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
+#include <cstdint>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <sstream>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -114,6 +118,26 @@ namespace
     // the unit an expression carries across both value types
     std::string expression_unit(const AnyExpression& expression) {
         return std::visit([](const auto& value) { return value.unit(); }, expression);
+    }
+
+    // describe one expression as the live bridge lists it
+    template <typename T>
+    studio::LiveArrayDescriptor live_array_descriptor(const Expression<T>& expression, std::string key, const bool complex) {
+        // the descriptor under construction
+        studio::LiveArrayDescriptor descriptor;
+        // the endpoint names the array by its generated key
+        descriptor.key = std::move(key);
+        // the notebook sees the expression name and unit
+        descriptor.name = expression.name();
+        descriptor.unit = expression.unit();
+        // the value type decides the npy descriptor
+        descriptor.complex = complex;
+        // the per-step slices come from the expression itself
+        descriptor.steps = expression.step_indices();
+        // the total samples are the end of the last step
+        descriptor.samples = descriptor.steps.empty() ? 0 : descriptor.steps.back().second;
+        // hand out the descriptor
+        return descriptor;
     }
 
     // whether the fixed gamma plane can plot the expression, which needs a diagonal network parameter
@@ -581,6 +605,8 @@ studio::ChartsPresenter::DatasetState& studio::ChartsPresenter::append_dataset(s
     auto state = std::make_unique<DatasetState>();
     // the identity is stable for the lifetime of the tab
     state->id = m_next_dataset_id++;
+    // the content revision starts at the moment the dataset joins the tabs
+    state->content_revision = ++m_next_content_revision;
     // remember the role the tab plays
     state->role = role;
     // remember the chart kind the engines are built for
@@ -662,6 +688,8 @@ void studio::ChartsPresenter::adopt_primary(std::shared_ptr<XyceOutputFile> file
     state.kind = kind;
     // replace the file only after the engines no longer reference the previous one
     state.file = std::move(file);
+    // the live bridge must not serve a snapshot of the previous run
+    state.content_revision = ++m_next_content_revision;
     // remember the chart groups the new file carries
     state.plot_groups = state.file->suggested_plots();
     // a Fourier analysis output is presented as its results table
@@ -1118,6 +1146,8 @@ void studio::ChartsPresenter::apply_fft(const FftRequest& request) {
     const StepInformation& steps = state->file->step_information();
     // the real expressions the dialog selected
     std::vector<AnyExpression*> selected;
+    // the expression count before the selected names resolve
+    const std::size_t before = manager.expressions().size();
     for (const std::string& name : request.expressions) {
         // resolve the name to the expression
         AnyExpression* expression = manager.evaluate(name);
@@ -1127,6 +1157,9 @@ void studio::ChartsPresenter::apply_fft(const FftRequest& request) {
         // keep the expression
         selected.push_back(expression);
     }
+    // a new expression changes the dataset content the bridge serves
+    if (manager.expressions().size() != before)
+        state->content_revision = ++m_next_content_revision;
     // a transform without a signal has nothing to show
     if (selected.empty())
         return;
@@ -1353,9 +1386,9 @@ std::optional<studio::PlotSelectionState> studio::ChartsPresenter::plot_selectio
     return selection;
 }
 
-std::optional<studio::PlotExpression> studio::ChartsPresenter::resolve_plot_expression(const std::size_t chart_index, const std::string& expression) const {
+std::optional<studio::PlotExpression> studio::ChartsPresenter::resolve_plot_expression(const std::size_t chart_index, const std::string& expression) {
     // the active dataset owns the chart the expression would plot on
-    const DatasetState* state = active_state();
+    DatasetState* state = active_state();
     // no dataset and no chart can resolve an expression
     if (state == nullptr || state->file == nullptr || chart_index >= state->controller->chart_count())
         return std::nullopt;
@@ -1367,11 +1400,16 @@ std::optional<studio::PlotExpression> studio::ChartsPresenter::resolve_plot_expr
     // an empty entry resolves nothing
     if (text.empty())
         return std::nullopt;
+    // the expression count before the manager parses the text
+    const std::size_t before = state->file->expression_manager().expressions().size();
     // the manager parses the expression, or returns nothing when it does not parse
     AnyExpression* resolved = state->file->expression_manager().evaluate(text);
     // a refused expression leaves the dialog with its message
     if (resolved == nullptr)
         return std::nullopt;
+    // a new expression changes the dataset content the bridge serves
+    if (state->file->expression_manager().expressions().size() != before)
+        state->content_revision = ++m_next_content_revision;
     // the dialog lists the canonical name and unit the manager produced
     return PlotExpression{.name = expression_name(*resolved), .unit = expression_unit(*resolved), .selected = true};
 }
@@ -1386,16 +1424,25 @@ bool studio::ChartsPresenter::apply_plot_selection(const std::size_t chart_index
     std::set<AnyExpression*> selected;
     // the manager every name resolves through
     ExpressionManager& manager = state->file->expression_manager();
+    // the expression count before the accepted names resolve
+    const std::size_t before = manager.expressions().size();
     // resolve every accepted name
     for (const std::string& name : names) {
         // resolve the name to the expression the chart plots
         AnyExpression* expression = manager.evaluate(name);
         // a name the manager cannot resolve refuses the whole selection
-        if (expression == nullptr)
+        if (expression == nullptr) {
+            // an earlier name may still have grown the manager
+            if (manager.expressions().size() != before)
+                state->content_revision = ++m_next_content_revision;
             return false;
+        }
         // the expression joins the plotted set
         selected.insert(expression);
     }
+    // a new expression changes the dataset content the bridge serves
+    if (manager.expressions().size() != before)
+        state->content_revision = ++m_next_content_revision;
     // replace the plotted series of the chart
     state->controller->plot_expressions(chart_index, selected);
     // the retained scene follows the rebuilt frame
@@ -1424,6 +1471,169 @@ const std::string& studio::ChartsPresenter::title() const {
     static const std::string empty;
     // hand out the active dataset title
     return state != nullptr ? state->title : empty;
+}
+
+std::vector<studio::LiveDatasetDescriptor> studio::ChartsPresenter::live_datasets() const {
+    // the descriptors collected from the open tabs
+    std::vector<LiveDatasetDescriptor> descriptors;
+    // reserve one descriptor per tab
+    descriptors.reserve(m_datasets.size());
+    // describe every dataset without materializing its arrays
+    for (const std::unique_ptr<DatasetState>& state : m_datasets) {
+        // a tab without a file has nothing to describe
+        if (state->file == nullptr)
+            continue;
+        // keep the descriptor for the caller
+        descriptors.push_back(live_dataset_descriptor(*state));
+    }
+    // hand out the descriptors
+    return descriptors;
+}
+
+std::optional<studio::LiveDatasetSnapshot> studio::ChartsPresenter::live_dataset_snapshot(const int dataset_id, const std::uint64_t revision) {
+    // find the dataset the caller read
+    const auto match = std::find_if(m_datasets.begin(), m_datasets.end(), [dataset_id](const std::unique_ptr<DatasetState>& dataset) { return dataset->id == dataset_id; });
+    // a missing dataset has no snapshot
+    if (match == m_datasets.end())
+        return std::nullopt;
+    // the dataset that owns the snapshot
+    DatasetState& state = **match;
+    // a stale revision names a dataset the caller no longer read
+    if (state.file == nullptr || state.content_revision != revision)
+        return std::nullopt;
+    // the manager that owns every expression
+    ExpressionManager& manager = state.file->expression_manager();
+    // materialize every column in one sequential read where possible
+    ExpressionBatch batch;
+    batch.add(manager.abscissa());
+    // the expressions include the abscissa at index zero
+    std::vector<AnyExpression*> expressions = manager.expressions();
+    // add every signal, because the caller may read any of them
+    for (std::size_t index = 1; index < expressions.size(); ++index)
+        std::visit([&batch](auto& expression) { batch.add(expression); }, *expressions[index]);
+    // read every column once
+    batch.materialize();
+    // the snapshot under construction
+    LiveDatasetSnapshot snapshot;
+    // describe the dataset at the revision the caller read
+    snapshot.descriptor = live_dataset_descriptor(state);
+    // keep the dataset alive while the spans are read
+    snapshot.owner = state.file;
+    // the abscissa shares the batched materialization
+    snapshot.abscissa.descriptor = snapshot.descriptor.abscissa;
+    snapshot.abscissa.values = manager.abscissa().data();
+    // every signal points into the materialized dataset
+    for (std::size_t index = 1; index < expressions.size(); ++index) {
+        // the descriptor the signal was listed with
+        LiveArrayData array;
+        // the expression name and unit come from the descriptor
+        array.descriptor = snapshot.descriptor.expressions[index - 1];
+        // the span points into the expression data the owner keeps alive
+        std::visit([&array](auto& expression) { array.values = expression.data(); }, *expressions[index]);
+        // keep the array
+        snapshot.expressions.push_back(std::move(array));
+    }
+    // the Fourier tables are already built for the tab
+    snapshot.fourier_tables = state.fourier_tables;
+    // hand out the materialized dataset
+    return snapshot;
+}
+
+std::optional<std::uint64_t> studio::ChartsPresenter::live_dataset_revision(const int dataset_id) const {
+    // find the dataset the caller read
+    const auto match = std::find_if(m_datasets.begin(), m_datasets.end(), [dataset_id](const std::unique_ptr<DatasetState>& dataset) { return dataset->id == dataset_id; });
+    // a missing dataset has no revision
+    if (match == m_datasets.end())
+        return std::nullopt;
+    // hand out the content revision
+    return (*match)->content_revision;
+}
+
+std::optional<std::vector<fourier::SignalTable>> studio::ChartsPresenter::live_fourier_tables(const int dataset_id) const {
+    // find the dataset the caller read
+    const auto match = std::find_if(m_datasets.begin(), m_datasets.end(), [dataset_id](const std::unique_ptr<DatasetState>& dataset) { return dataset->id == dataset_id; });
+    // a missing dataset has no tables
+    if (match == m_datasets.end())
+        return std::nullopt;
+    // hand out the tables the tab already built
+    return (*match)->fourier_tables;
+}
+
+studio::LiveDatasetDescriptor studio::ChartsPresenter::live_dataset_descriptor(const DatasetState& state) const {
+    // the descriptor under construction
+    LiveDatasetDescriptor descriptor;
+    // the identity and title the tab carries
+    descriptor.id = state.id;
+    descriptor.title = state.title;
+    descriptor.kind = state.kind;
+    // the analysis the parser reported
+    descriptor.plot_type = state.file->plot_type();
+    descriptor.abscissa_scale = state.file->abscissa_scale();
+    descriptor.is_complex = state.file->is_complex();
+    // the revision a snapshot must match
+    descriptor.revision = state.content_revision;
+    // the source file and its ownership
+    descriptor.source_file = state.file->filename();
+    descriptor.temporary_source = state.file->has_temp_output_directory();
+    // the step metadata the parser read
+    const StepInformation& steps = state.file->step_information();
+    descriptor.step_count = steps.length();
+    descriptor.step_keys = steps.keys();
+    descriptor.step_values = steps.values();
+    // the manager that lists the expressions
+    ExpressionManager& manager = state.file->expression_manager();
+    // the abscissa is always real
+    descriptor.abscissa = live_array_descriptor(manager.abscissa(), "abscissa", false);
+    // the signals follow the abscissa in manager order
+    std::vector<AnyExpression*> expressions = manager.expressions();
+    for (std::size_t index = 1; index < expressions.size(); ++index) {
+        // the generated endpoint key stays stable across requests
+        std::string key = "signal_";
+        // the decimal index the key carries
+        const std::string decimal = std::to_string(index - 1);
+        // pad the index so the keys sort the way they were listed
+        if (decimal.size() < 4)
+            key.append(4 - decimal.size(), '0');
+        // complete the key
+        key += decimal;
+        // the value type selects the descriptor
+        std::visit(
+            [&descriptor, &key](const auto& expression) {
+                // the expression type the visitor received
+                using Value = std::decay_t<decltype(expression)>;
+                // a complex expression carries complex128
+                constexpr bool complex = std::is_same_v<Value, Expression<std::complex<double>>>;
+                // describe the signal
+                descriptor.expressions.push_back(live_array_descriptor(expression, key, complex));
+            },
+            *expressions[index]);
+    }
+    // describe every chart the dataset currently shows
+    for (std::size_t index = 0; index < state.controller->chart_count(); ++index) {
+        // the chart at the index
+        const ChartEngine* chart = state.controller->chart(index);
+        // a missing chart has nothing to describe
+        if (chart == nullptr)
+            continue;
+        // the state under construction
+        LiveChartState chart_state;
+        // the kind the engine draws
+        chart_state.kind = chart->kind();
+        // the plotted series names, in the order the engine keeps them
+        for (const std::string& name : chart->series() | std::views::keys)
+            chart_state.expressions.push_back(name);
+        // the selected steps
+        chart_state.steps.assign(chart->selected_steps().begin(), chart->selected_steps().end());
+        // the zoom window the chart applies
+        const auto& [left, top, right, bottom] = chart->zoom_window();
+        chart_state.zoom = LiveZoom{.left = left, .top = top, .right = right, .bottom = bottom};
+        // keep the chart state
+        descriptor.charts.push_back(std::move(chart_state));
+    }
+    // a Fourier dataset carries tables instead of charts
+    descriptor.fourier_available = state.fourier;
+    // hand out the descriptor
+    return descriptor;
 }
 
 studio::ChartsPresenter::DatasetState* studio::ChartsPresenter::active_state() {

@@ -90,9 +90,12 @@ bool studio::WindowInstance::create() {
                         return;
                     m_charts->apply_plot_selection(index, names);
                 },
-                [this, index](const std::string& expression) -> std::optional<studio::PlotExpression> {
-                    // a shell that closed while the dialog ran resolves nothing
-                    if (m_charts == nullptr)
+                [this, index, dataset_id, chart_revision](const std::string& expression) -> std::optional<studio::PlotExpression> {
+                    // a shell that closed or switched datasets while the dialog ran resolves nothing
+                    if (m_charts == nullptr || m_charts->active_dataset_id() != dataset_id)
+                        return std::nullopt;
+                    // a chart rebuilt behind the dialog is no longer the chart it edits
+                    if (m_charts->chart_revision() != chart_revision)
                         return std::nullopt;
                     return m_charts->resolve_plot_expression(index, expression);
                 });
@@ -225,6 +228,58 @@ void studio::WindowInstance::set_on_new_window(std::function<void(std::shared_pt
                 return;
             m_on_new_window(std::move(file), kind, std::move(title));
         });
+}
+
+studio::LiveWindow* studio::WindowInstance::live_window() { return this; }
+
+std::uint64_t studio::WindowInstance::live_window_id() const { return handle().id(); }
+
+std::string studio::WindowInstance::live_window_title() const {
+    // the active dataset title names the work the window shows
+    if (m_charts != nullptr && m_charts_visible && !m_charts->title().empty())
+        return m_charts->title();
+    // a window without a dataset still needs a label
+    return "Xyce Studio";
+}
+
+std::vector<studio::LiveDatasetDescriptor> studio::WindowInstance::live_datasets() const {
+    // a shell without the charts has no dataset to describe
+    if (m_charts == nullptr)
+        return {};
+    // hand out the descriptors the presenter builds
+    return m_charts->live_datasets();
+}
+
+int studio::WindowInstance::live_active_dataset() const {
+    // the netlist body shows no dataset
+    if (m_charts == nullptr || !m_charts_visible)
+        return -1;
+    // hand out the dataset the presenter made active
+    return m_charts->active_dataset_id();
+}
+
+std::optional<studio::LiveDatasetSnapshot> studio::WindowInstance::live_dataset_snapshot(const int dataset_id, const std::uint64_t revision) {
+    // a shell without the charts has no snapshot to build
+    if (m_charts == nullptr)
+        return std::nullopt;
+    // materialize the dataset at the revision the bridge read
+    return m_charts->live_dataset_snapshot(dataset_id, revision);
+}
+
+std::optional<std::uint64_t> studio::WindowInstance::live_dataset_revision(const int dataset_id) const {
+    // a shell without the charts has no revision to report
+    if (m_charts == nullptr)
+        return std::nullopt;
+    // hand out the revision the presenter tracks
+    return m_charts->live_dataset_revision(dataset_id);
+}
+
+std::optional<std::vector<fourier::SignalTable>> studio::WindowInstance::live_fourier_tables(const int dataset_id) const {
+    // a shell without the charts has no table to report
+    if (m_charts == nullptr)
+        return std::nullopt;
+    // hand out the tables the presenter built
+    return m_charts->live_fourier_tables(dataset_id);
 }
 
 void studio::WindowInstance::open_netlist(const std::filesystem::path& path) {

@@ -124,29 +124,7 @@ namespace
     }
 
     // resolve the cross-platform path to the plugin configuration file
-    std::filesystem::path get_config_file_path() {
-        // an explicit XDG root wins on every platform, which is how automation isolates a launch
-        if (const auto xdg = get_environment_variable("XDG_CONFIG_HOME"); xdg.has_value() && !xdg->empty())
-            return std::filesystem::path(*xdg) / "xyce-studio" / "config.json";
-#if defined(_WIN32)
-        // check APPDATA environment variable on Windows
-        if (const auto appdata = get_environment_variable("APPDATA"); appdata.has_value() && !appdata->empty())
-            return std::filesystem::path(*appdata) / "xyce-studio" / "config.json";
-        // check USERPROFILE environment variable as fallback on Windows
-        if (const auto userprofile = get_environment_variable("USERPROFILE"); userprofile.has_value() && !userprofile->empty())
-            return std::filesystem::path(*userprofile) / "AppData" / "Roaming" / "xyce-studio" / "config.json";
-#elif defined(__APPLE__)
-        // use standard macOS Preferences directory
-        if (const auto home = get_environment_variable("HOME"); home.has_value() && !home->empty())
-            return std::filesystem::path(*home) / "Library" / "Preferences" / "xyce-studio" / "config.json";
-#else
-        // fallback to ~/.config on POSIX/Linux
-        if (const auto home = get_environment_variable("HOME"); home.has_value() && !home->empty())
-            return std::filesystem::path(*home) / ".config" / "xyce-studio" / "config.json";
-#endif
-        // fallback to current working directory
-        return std::filesystem::path{"config.json"};
-    }
+    std::filesystem::path get_config_file_path() { return PluginConfig::config_directory() / "config.json"; }
 
     // iterate PATH entries looking for a file named "Xyce" (or "Xyce.exe" on Windows)
     std::string search_path_for_xyce() {
@@ -192,6 +170,30 @@ namespace
         return {};
     }
 } // namespace
+
+std::filesystem::path PluginConfig::config_directory() {
+    // an explicit XDG root wins on every platform, which is how automation isolates a launch
+    if (const auto xdg = get_environment_variable("XDG_CONFIG_HOME"); xdg.has_value() && !xdg->empty())
+        return std::filesystem::path(*xdg) / "xyce-studio";
+#if defined(_WIN32)
+    // check APPDATA environment variable on Windows
+    if (const auto appdata = get_environment_variable("APPDATA"); appdata.has_value() && !appdata->empty())
+        return std::filesystem::path(*appdata) / "xyce-studio";
+    // check USERPROFILE environment variable as fallback on Windows
+    if (const auto userprofile = get_environment_variable("USERPROFILE"); userprofile.has_value() && !userprofile->empty())
+        return std::filesystem::path(*userprofile) / "AppData" / "Roaming" / "xyce-studio";
+#elif defined(__APPLE__)
+    // use standard macOS Preferences directory
+    if (const auto home = get_environment_variable("HOME"); home.has_value() && !home->empty())
+        return std::filesystem::path(*home) / "Library" / "Preferences" / "xyce-studio";
+#else
+    // fallback to ~/.config on POSIX/Linux
+    if (const auto home = get_environment_variable("HOME"); home.has_value() && !home->empty())
+        return std::filesystem::path(*home) / ".config" / "xyce-studio";
+#endif
+    // fallback to current working directory
+    return std::filesystem::path{"."};
+}
 
 PluginConfig::PluginConfig(std::string xyce_executable_path) :
     m_xyce_executable_path(std::move(xyce_executable_path)) {}

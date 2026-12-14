@@ -1,14 +1,18 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
 #include "albor/window/window_handle.h"
 #include "app/shell_window.h"
 #include "charts/chart_engine.h"
 #include "config/plugin_config.h"
+#include "ipc/live_data.h"
 #include "netlist/netlist_source.h"
 
 class XyceOutputFile;
@@ -34,7 +38,7 @@ namespace studio
     class SimulationParametersPresenter;
 
     // one shell window: its netlist editor, its charts and the dialogs parented to it
-    class WindowInstance final : public ShellWindow
+    class WindowInstance final : public ShellWindow, public LiveWindow
     {
     public:
         // build a shell over the application, the configuration and the source the editor reads
@@ -63,6 +67,30 @@ namespace studio
 
         // install the sink the chart new window command reaches
         void set_on_new_window(std::function<void(std::shared_ptr<XyceOutputFile>, ChartKind, std::string)> handler) override;
+
+        // hand out the live bridge view of this shell
+        [[nodiscard]] LiveWindow* live_window() override;
+
+        // hand out the window identity the bridge lists
+        [[nodiscard]] std::uint64_t live_window_id() const override;
+
+        // hand out the title the bridge lists
+        [[nodiscard]] std::string live_window_title() const override;
+
+        // hand out every dataset the window currently shows
+        [[nodiscard]] std::vector<LiveDatasetDescriptor> live_datasets() const override;
+
+        // hand out the dataset the window shows, or -1 when it shows the netlist
+        [[nodiscard]] int live_active_dataset() const override;
+
+        // materialize one dataset at the revision the bridge read
+        [[nodiscard]] std::optional<LiveDatasetSnapshot> live_dataset_snapshot(int dataset_id, std::uint64_t revision) override;
+
+        // hand out the current revision of one dataset
+        [[nodiscard]] std::optional<std::uint64_t> live_dataset_revision(int dataset_id) const override;
+
+        // hand out the Fourier tables of one dataset
+        [[nodiscard]] std::optional<std::vector<fourier::SignalTable>> live_fourier_tables(int dataset_id) const override;
 
         // route one closed window to the shell that owns it, returning true when it was this one
         bool on_window_closed(albor::WindowHandle closed) override;

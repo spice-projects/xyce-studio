@@ -81,6 +81,16 @@ int studio::run_application(const std::vector<std::string_view>& arguments) {
         if (const std::optional<std::string> stub = get_environment_variable("XYCE_STUDIO_SCHEMATIC"); stub.has_value() && !stub->empty())
             schematic = std::make_shared<studio::FileSchematicSession>(std::filesystem::path(*stub));
 #endif
+        // the live bridge starts unless the launch disables it
+        bool live_bridge = true;
+        // an explicit switch disables the loopback server
+        if (const std::optional<std::string> value = get_environment_variable("XYCE_STUDIO_IPC"); value.has_value() && !value->empty()) {
+            // the normalized switch text
+            const std::string normalized = to_lower(*value);
+            // every documented off spelling disables the bridge
+            if (normalized == "0" || normalized == "off" || normalized == "false" || normalized == "disabled")
+                live_bridge = false;
+        }
         // the shell owns the windows and the event loop
         studio::StudioApp app(
             std::move(config), application,
@@ -93,7 +103,7 @@ int studio::run_application(const std::vector<std::string_view>& arguments) {
                 // hand the caller the created shell
                 return window;
             },
-            std::move(schematic));
+            std::move(schematic), live_bridge);
 #ifdef XYCE_STUDIO_AUTOMATION
         // the harness ends the run by creating the stop file it named
         if (!stop_file.empty())
