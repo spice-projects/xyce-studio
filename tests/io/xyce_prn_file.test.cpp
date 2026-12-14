@@ -367,9 +367,7 @@ TEST(XycePrnFileParserTest, header_only_file_returns_no_data) {
 }
 
 TEST(XycePrnFileParserTest, non_paired_imag_column_is_not_complex) {
-    // arrange — a column named with "imag" in the header: Xyce only writes
-    // Re(X)/Im(X) pairs for complex data, so a lone IMAG column is a plain
-    // real column and does not mark the file as complex
+    // arrange
     const std::string content = "INDEX FREQ V(1) IMAG(V(1))\n"
                                 "0 100 0.5 0.1\n"
                                 "1 200 0.7 0.2\n"
@@ -391,9 +389,7 @@ TEST(XycePrnFileParserTest, non_paired_imag_column_is_not_complex) {
 }
 
 TEST(XycePrnFileParserTest, complex_file_promotes_plain_columns_and_keeps_real_abscissa) {
-    // arrange — a complex file with a Re(X)/Im(X) pair and a plain column:
-    // the abscissa stays real and every data expression becomes complex, the
-    // plain column values ride in the real component
+    // arrange
     const std::string content = "Index FREQ Re(V(N2)) Im(V(N2)) V(IN)\n"
                                 "0 100 1.0 -0.01 1.5\n"
                                 "1 200 2.0 -0.02 1.6\n"
@@ -434,8 +430,7 @@ TEST(XycePrnFileParserTest, complex_file_promotes_plain_columns_and_keeps_real_a
 }
 
 TEST(XycePrnFileParserTest, parses_fd_complex_columns_into_complex_variables) {
-    // arrange — the real Xyce FD prn header shape: mixed case Index column and
-    // Re(X)/Im(X) column pairs for complex data
+    // arrange
     const std::string content = "Index       FREQ            Re(V(N2))         Im(V(N2))         Re(I(V1))         Im(I(V1))    \n"
                                 "0        1.00000000e+00    1.00000000e+00   -6.28318779e-04   -3.94784332e-09   -6.28318531e-06\n"
                                 "1        5.26410526e+03   -9.05764875e-02   -3.01399710e-02   -9.96890055e-04    2.99584892e-03\n"
@@ -508,8 +503,7 @@ TEST(XycePrnFileParserTest, parses_complex_columns_in_reverse_order) {
     // assert
     ASSERT_TRUE(result.has_value());
     ASSERT_TRUE(result.value()->is_complex());
-    // each Im(X)/Re(X) pair is combined into a single complex variable X with
-    // the real and imaginary components taken from their own columns
+    // the reverse ordered pair keeps its own real and imaginary columns
     auto& expr_manager = result.value()->expression_manager();
     auto* vn2_expr = expr_manager.evaluate("V(N2)");
     ASSERT_NE(vn2_expr, nullptr);
@@ -534,8 +528,7 @@ TEST(XycePrnFileParserTest, parses_complex_columns_in_reverse_order) {
 }
 
 TEST(XycePrnFileParserTest, parses_interleaved_complex_columns) {
-    // arrange — the parts of two complex variables are interleaved and appear
-    // in mixed order
+    // arrange
     const std::string content = "Index FREQ Im(V(1)) Im(V(2)) Re(V(1)) Re(V(2))\n"
                                 "0 100 0.1 0.2 1.0 2.0\n"
                                 "1 200 0.3 0.4 3.0 4.0\n"
@@ -546,8 +539,7 @@ TEST(XycePrnFileParserTest, parses_interleaved_complex_columns) {
     // assert
     ASSERT_TRUE(result.has_value());
     ASSERT_TRUE(result.value()->is_complex());
-    // each pair is combined into a single complex variable regardless of the
-    // interleaving
+    // the interleaved pair keeps its own real and imaginary columns
     auto& expr_manager = result.value()->expression_manager();
     auto* v1_expr = expr_manager.evaluate("V(1)");
     ASSERT_NE(v1_expr, nullptr);
@@ -572,7 +564,7 @@ TEST(XycePrnFileParserTest, parses_interleaved_complex_columns) {
 }
 
 TEST(XycePrnFileParserTest, returns_nullopt_when_file_is_not_readable) {
-    // arrange — the file exists but read permission is withdrawn; platforms that do not deny reads on permission-none files (Windows maps perms::none to the read-only attribute) skip the assertion
+    // arrange
     const auto path = std::filesystem::temp_directory_path() / "xyce_prn_unreadable_test.prn";
     {
         std::ofstream out(path, std::ios::binary);
@@ -719,4 +711,410 @@ TEST(XycePrnFileParserTest, plot_type_from_netlist_name_markers) {
     EXPECT_EQ(dc_result.value()->plot_type(), PlotType::DC);
     ASSERT_TRUE(noise_result.has_value());
     EXPECT_EQ(noise_result.value()->plot_type(), PlotType::NOISE);
+}
+
+TEST(XycePrnFileParserTest, parses_stepped_std_dc_with_index_restarts) {
+    // arrange
+    const std::string content = "Index V(K) V(P) V(2)\n"
+                                "0 -2 0 0\n"
+                                "1 -2 1 1\n"
+                                "2 -2 2 2\n"
+                                "0 -1 0.5 0\n"
+                                "1 -1 1.5 1\n"
+                                "2 -1 2.5 2\n"
+                                "0 0 1 0\n"
+                                "1 0 2 1\n"
+                                "2 0 3 2\n"
+                                "End of Xyce(TM) Parameter Sweep\n";
+    const TempFileRAII temp_file(content);
+    // act
+    const auto result = xyce_prn_file_parser(temp_file.path());
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result.value()->step_information().length(), 3);
+    ASSERT_EQ(result.value()->abscissa().name(), "V(2)");
+    const auto first_step = result.value()->abscissa().step_data(0);
+    const auto second_step = result.value()->abscissa().step_data(1);
+    ASSERT_EQ(first_step.size(), 3);
+    ASSERT_DOUBLE_EQ(first_step[0], 0.0);
+    ASSERT_DOUBLE_EQ(first_step[2], 2.0);
+    ASSERT_DOUBLE_EQ(second_step[0], 0.0);
+    ASSERT_DOUBLE_EQ(second_step[2], 2.0);
+}
+
+TEST(XycePrnFileParserTest, parses_stepped_noindex_dc_with_res_labels) {
+    // arrange
+    const std::filesystem::path directory = std::filesystem::temp_directory_path() / ("xyce_prn_res_" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path prn = directory / "netlist.cir.prn";
+    {
+        std::ofstream out(prn, std::ios::binary);
+        out << "V(K) V(P) V(2)\n"
+               "-2 0 0\n"
+               "-2 1 1\n"
+               "-2 2 2\n"
+               "-1 0.5 0\n"
+               "-1 1.5 1\n"
+               "-1 2.5 2\n"
+               "0 1 0\n"
+               "0 2 1\n"
+               "0 3 2\n"
+               "End of Xyce(TM) Parameter Sweep\n";
+    }
+    {
+        std::ofstream out(directory / "netlist.cir.res", std::ios::binary);
+        out << "STEP V1\n0 -2\n1 -1\n2 0\nEnd of Xyce(TM) Parameter Sweep\n";
+    }
+    // act
+    const auto result = xyce_prn_file_parser(prn);
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result.value()->step_information().length(), 3);
+    ASSERT_EQ(result.value()->step_information().keys().size(), 1);
+    ASSERT_EQ(result.value()->step_information().keys().front(), "V1");
+    ASSERT_DOUBLE_EQ(result.value()->step_information().values()[2][0], 0.0);
+    ASSERT_EQ(result.value()->abscissa().name(), "V(2)");
+    // cleanup
+    std::filesystem::remove_all(directory);
+}
+
+TEST(XycePrnFileParserTest, parses_stepped_noindex_dc_without_res_uses_period) {
+    // arrange
+    const std::filesystem::path directory = std::filesystem::temp_directory_path() / ("xyce_prn_period_" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path prn = directory / "netlist.cir.prn";
+    {
+        std::ofstream out(prn, std::ios::binary);
+        out << "V(K) V(P) V(2)\n"
+               "-2 0 0\n"
+               "-2 1 1\n"
+               "-2 2 2\n"
+               "-1 0.5 0\n"
+               "-1 1.5 1\n"
+               "-1 2.5 2\n"
+               "0 1 0\n"
+               "0 2 1\n"
+               "0 3 2\n"
+               "End of Xyce(TM) Parameter Sweep\n";
+    }
+    // act
+    const auto result = xyce_prn_file_parser(prn);
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result.value()->step_information().length(), 3);
+    ASSERT_EQ(result.value()->abscissa().name(), "V(2)");
+    ASSERT_DOUBLE_EQ(result.value()->abscissa().step_data(2)[1], 1.0);
+    // cleanup
+    std::filesystem::remove_all(directory);
+}
+
+TEST(XycePrnFileParserTest, falls_back_to_index_when_stepped_sweep_is_absent) {
+    // arrange
+    const std::string content = "Index V(K) V(P)\n"
+                                "0 -2 0\n"
+                                "1 -2 1\n"
+                                "2 -2 2\n"
+                                "0 -1 0.5\n"
+                                "1 -1 1.5\n"
+                                "2 -1 2.5\n"
+                                "0 0 1\n"
+                                "1 0 2\n"
+                                "2 0 3\n"
+                                "End of Xyce(TM) Parameter Sweep\n";
+    const TempFileRAII temp_file(content);
+    // act
+    const auto result = xyce_prn_file_parser(temp_file.path());
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result.value()->step_information().length(), 3);
+    ASSERT_EQ(result.value()->abscissa().name(), "Index");
+    ASSERT_DOUBLE_EQ(result.value()->abscissa().step_data(0)[0], 0.0);
+    ASSERT_DOUBLE_EQ(result.value()->abscissa().step_data(0)[2], 2.0);
+}
+
+TEST(XycePrnFileParserTest, parses_stepped_std_dc_from_stepnum_changes) {
+    // arrange
+    const std::string content = "STEPNUM Index V(K) V(2)\n"
+                                "0 54 -2 0\n"
+                                "0 55 -2 1\n"
+                                "1 56 -1 0\n"
+                                "1 57 -1 1\n"
+                                "1 58 -1 2\n"
+                                "End of Xyce(TM) Parameter Sweep\n";
+    const TempFileRAII temp_file(content);
+    // act
+    const auto result = xyce_prn_file_parser(temp_file.path());
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result.value()->step_information().length(), 2);
+    ASSERT_EQ(result.value()->abscissa().name(), "Index");
+    ASSERT_EQ(result.value()->abscissa().step_data(0).size(), 2);
+    ASSERT_EQ(result.value()->abscissa().step_data(1).size(), 3);
+}
+
+TEST(XycePrnFileParserTest, parses_single_step_dc_from_clean_progression) {
+    // arrange
+    const std::string content = "Index V(K) V(2)\n"
+                                "0 1 0\n"
+                                "1 1 1\n"
+                                "2 1 2\n"
+                                "End of Xyce(TM) Simulation\n";
+    const TempFileRAII temp_file(content);
+    // act
+    const auto result = xyce_prn_file_parser(temp_file.path());
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result.value()->step_information().length(), 1);
+    ASSERT_EQ(result.value()->abscissa().name(), "V(2)");
+    ASSERT_DOUBLE_EQ(result.value()->abscissa().step_data(0)[2], 2.0);
+}
+
+TEST(XycePrnFileParserTest, parses_single_step_std_dc_list_from_leading_column) {
+    // arrange
+    const std::string content = "Index V(1) V(2)\n"
+                                "0 0 0\n"
+                                "1 1 0\n"
+                                "2 3 0\n"
+                                "3 5 0\n"
+                                "End of Xyce(TM) Simulation\n";
+    const TempFileRAII temp_file(content);
+    // act
+    const auto result = xyce_prn_file_parser(temp_file.path());
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result.value()->abscissa().name(), "V(1)");
+    ASSERT_DOUBLE_EQ(result.value()->abscissa().step_data(0)[2], 3.0);
+}
+
+TEST(XycePrnFileParserTest, parses_single_step_noindex_dc_list_from_leading_column) {
+    // arrange
+    const std::string content = "V(1) V(2)\n"
+                                "0 0\n"
+                                "1 0\n"
+                                "3 0\n"
+                                "5 0\n"
+                                "End of Xyce(TM) Simulation\n";
+    const TempFileRAII temp_file(content);
+    // act
+    const auto result = xyce_prn_file_parser(temp_file.path());
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result.value()->abscissa().name(), "V(1)");
+    ASSERT_DOUBLE_EQ(result.value()->abscissa().step_data(0)[3], 5.0);
+}
+
+TEST(XycePrnFileParserTest, parses_stepped_gnuplot_dc_from_sweep_column) {
+    // arrange
+    const std::string content = "Index V(K) V(2)\n"
+                                "0 -2 0\n"
+                                "1 -2 1\n"
+                                "\n"
+                                "\n"
+                                "0 -1 0\n"
+                                "1 -1 1\n"
+                                "End of Xyce(TM) Parameter Sweep\n";
+    const TempFileRAII temp_file(content);
+    // act
+    const auto result = xyce_prn_file_parser(temp_file.path());
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result.value()->step_information().length(), 2);
+    ASSERT_EQ(result.value()->abscissa().name(), "V(2)");
+    ASSERT_EQ(result.value()->metadata().at("format"), "GNUPLOT");
+}
+
+TEST(XycePrnFileParserTest, parses_stepped_splot_dc_from_sweep_column) {
+    // arrange
+    const std::string content = "Index V(K) V(2) FORMAT=SPLOT\n"
+                                "0 -2 0\n"
+                                "1 -2 1\n"
+                                "\n"
+                                "0 -1 0\n"
+                                "1 -1 1\n"
+                                "End of Xyce(TM) Parameter Sweep\n";
+    const TempFileRAII temp_file(content);
+    // act
+    const auto result = xyce_prn_file_parser(temp_file.path());
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result.value()->step_information().length(), 2);
+    ASSERT_EQ(result.value()->abscissa().name(), "V(2)");
+    ASSERT_EQ(result.value()->metadata().at("format"), "SPLOT");
+}
+
+TEST(XycePrnFileParserTest, parses_stepped_noise_with_octave_scale) {
+    // arrange
+    std::ostringstream content;
+    content << std::setprecision(15) << "Index FREQ Re(V(1)) Im(V(1))\n";
+    // two steps of ten points per octave
+    for (int step = 0; step < 2; ++step) {
+        for (int k = 0; k <= 10; ++k) {
+            const double frequency = std::pow(2.0, static_cast<double>(k) / 10.0);
+            content << "0 " << frequency << " 1 0\n";
+        }
+    }
+    content << "End of Xyce(TM) Parameter Sweep\n";
+    const TempFileRAII temp_file(content.str());
+    // act
+    const auto result = xyce_prn_file_parser(temp_file.path());
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result.value()->step_information().length(), 2);
+    ASSERT_EQ(result.value()->abscissa().name(), "FREQ");
+    ASSERT_EQ(result.value()->abscissa_scale(), AbscissaScale::OCTAVE);
+}
+
+TEST(XycePrnFileParserTest, parses_stepped_ac_with_decade_scale) {
+    // arrange
+    const std::string content = "Index FREQ Re(V(1)) Im(V(1))\n"
+                                "0 1 1 0\n"
+                                "1 10 1 0\n"
+                                "2 100 1 0\n"
+                                "0 1 2 0\n"
+                                "1 10 2 0\n"
+                                "2 100 2 0\n"
+                                "End of Xyce(TM) Parameter Sweep\n";
+    const TempFileRAII temp_file(content);
+    // act
+    const auto result = xyce_prn_file_parser(temp_file.path());
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result.value()->step_information().length(), 2);
+    ASSERT_EQ(result.value()->abscissa().name(), "FREQ");
+    ASSERT_EQ(result.value()->abscissa_scale(), AbscissaScale::DECADE);
+    ASSERT_TRUE(result.value()->is_complex());
+}
+
+TEST(XycePrnFileParserTest, parses_stepped_transient_with_continuing_index) {
+    // arrange
+    const std::string content = "Index TIME V(1)\n"
+                                "54 0 1\n"
+                                "55 1e-6 2\n"
+                                "56 2e-6 3\n"
+                                "57 0 4\n"
+                                "58 1e-6 5\n"
+                                "59 2e-6 6\n"
+                                "End of Xyce(TM) Parameter Sweep\n";
+    const TempFileRAII temp_file(content);
+    // act
+    const auto result = xyce_prn_file_parser(temp_file.path());
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result.value()->step_information().length(), 2);
+    ASSERT_EQ(result.value()->abscissa().name(), "TIME");
+    ASSERT_EQ(result.value()->abscissa().step_data(1).size(), 3);
+}
+
+TEST(XycePrnFileParserTest, parses_ac_ic_rows_with_res_split) {
+    // arrange
+    const std::filesystem::path directory = std::filesystem::temp_directory_path() / ("xyce_prn_ac_ic_" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path prn = directory / "netlist.cir.prn";
+    {
+        std::ofstream out(prn, std::ios::binary);
+        out << "Index TIME V(2)\n"
+               "0 0 0\n"
+               "0 0 1\n"
+               "End of Xyce(TM) Parameter Sweep\n";
+    }
+    {
+        std::ofstream out(directory / "netlist.cir.res", std::ios::binary);
+        out << "STEP R1\n0 1\n1 2\nEnd of Xyce(TM) Parameter Sweep\n";
+    }
+    // act
+    const auto result = xyce_prn_file_parser(prn);
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result.value()->step_information().length(), 2);
+    ASSERT_EQ(result.value()->abscissa().name(), "TIME");
+    ASSERT_EQ(result.value()->abscissa().step_data(0).size(), 1);
+    ASSERT_DOUBLE_EQ(result.value()->step_information().values()[1][0], 2.0);
+    // cleanup
+    std::filesystem::remove_all(directory);
+}
+
+TEST(XycePrnFileParserTest, ignores_res_labels_when_footer_is_simulation) {
+    // arrange
+    const std::filesystem::path directory = std::filesystem::temp_directory_path() / ("xyce_prn_stale_res_" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path prn = directory / "netlist.cir.prn";
+    {
+        std::ofstream out(prn, std::ios::binary);
+        out << "Index TIME V(1)\n"
+               "0 0 1\n"
+               "1 1e-6 2\n"
+               "End of Xyce(TM) Simulation\n";
+    }
+    {
+        std::ofstream out(directory / "netlist.cir.res", std::ios::binary);
+        out << "STEP R1\n0 1\n1 2\nEnd of Xyce(TM) Parameter Sweep\n";
+    }
+    // act
+    const auto result = xyce_prn_file_parser(prn);
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result.value()->step_information().length(), 1);
+    ASSERT_EQ(result.value()->abscissa().name(), "TIME");
+    // cleanup
+    std::filesystem::remove_all(directory);
+}
+
+TEST(XycePrnFileParserTest, accepts_res_when_sensitivity_footer_matches_structural_split) {
+    // arrange
+    const std::filesystem::path directory = std::filesystem::temp_directory_path() / ("xyce_prn_sens_res_" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path prn = directory / "netlist.cir.SENS.prn";
+    {
+        std::ofstream out(prn, std::ios::binary);
+        out << "Index V(2) V(3)\n"
+               "0 0 0\n"
+               "1 1 1\n"
+               "0 2 2\n"
+               "1 3 3\n"
+               "End of Xyce(TM) Sensitivity Simulation\n";
+    }
+    {
+        std::ofstream out(directory / "netlist.cir.res", std::ios::binary);
+        out << "STEP R1\n0 1\n1 2\nEnd of Xyce(TM) Parameter Sweep\n";
+    }
+    // act
+    const auto result = xyce_prn_file_parser(prn);
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result.value()->step_information().length(), 2);
+    ASSERT_EQ(result.value()->step_information().keys().front(), "R1");
+    ASSERT_DOUBLE_EQ(result.value()->step_information().values()[1][0], 2.0);
+    // cleanup
+    std::filesystem::remove_all(directory);
+}
+
+TEST(XycePrnFileParserTest, falls_back_to_synthesized_index_without_data_axis) {
+    // arrange
+    const std::filesystem::path directory = std::filesystem::temp_directory_path() / ("xyce_prn_synth_index_" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path prn = directory / "netlist.cir.prn";
+    {
+        std::ofstream out(prn, std::ios::binary);
+        out << "V(K) V(P)\n"
+               "-2 0\n"
+               "-2 1\n"
+               "-1 0.5\n"
+               "-1 1.5\n"
+               "0 1\n"
+               "0 2\n"
+               "End of Xyce(TM) Parameter Sweep\n";
+    }
+    {
+        std::ofstream out(directory / "netlist.cir.res", std::ios::binary);
+        out << "STEP R1\n0 1\n1 2\n2 3\nEnd of Xyce(TM) Parameter Sweep\n";
+    }
+    // act
+    const auto result = xyce_prn_file_parser(prn);
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result.value()->step_information().length(), 3);
+    ASSERT_EQ(result.value()->abscissa().name(), "Index");
+    ASSERT_DOUBLE_EQ(result.value()->abscissa().step_data(2)[1], 1.0);
+    // cleanup
+    std::filesystem::remove_all(directory);
 }

@@ -209,9 +209,10 @@ app.wait_for_condition(lambda: "GMIN=1e-9" in editor.value(), timeout=5.0,
 ```
 
 - A documented choice and a bare flag render a combo under the same id: call
-  `select_next` to move the highlight and `activate` to commit, which writes
-  the chosen value. `<default>` clears the option and `flag is set` keeps it
-  as a bare flag.
+  `select_next` on the combo to open the native popup and move its highlight,
+  then `activate` the `<combo-id>-popup-list` node to commit, which writes the
+  chosen value. `<default>` clears the option and `flag is set` keeps it as a
+  bare flag.
 - Every other key renders a text field whose placeholder is the reference
   default; an empty field omits the option.
 - `options_ok` rewrites only the values the editor owns, so the analysis the

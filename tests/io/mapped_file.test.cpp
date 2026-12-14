@@ -1,5 +1,8 @@
+#include <array>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -117,6 +120,107 @@ TEST(MappedFileChecks, move_assignment_transfers_mapping) {
     // cleanup
     std::filesystem::remove(path_a);
     std::filesystem::remove(path_b);
+}
+
+TEST(MappedFileChecks, read_returns_the_requested_range) {
+    // arrange
+    const auto path = std::filesystem::temp_directory_path() / "mapped_file_read.bin";
+    const std::string content = "0123456789";
+    {
+        std::ofstream out(path, std::ios::binary);
+        out << content;
+    }
+    {
+        MappedFile mapped(path);
+        ASSERT_TRUE(mapped.is_valid());
+        std::array<std::byte, 4> buffer{};
+        // act
+        const std::size_t read_bytes = mapped.read(std::span<std::byte>(buffer), 2);
+        // assert
+        ASSERT_EQ(read_bytes, 4);
+        EXPECT_EQ(std::string(reinterpret_cast<const char*>(buffer.data()), buffer.size()), "2345");
+    }
+    // cleanup
+    std::filesystem::remove(path);
+}
+
+TEST(MappedFileChecks, read_clamps_to_the_file_end) {
+    // arrange
+    const auto path = std::filesystem::temp_directory_path() / "mapped_file_read_clamp.bin";
+    const std::string content = "0123456789";
+    {
+        std::ofstream out(path, std::ios::binary);
+        out << content;
+    }
+    {
+        MappedFile mapped(path);
+        ASSERT_TRUE(mapped.is_valid());
+        std::array<std::byte, 8> buffer{};
+        // act
+        const std::size_t read_bytes = mapped.read(std::span<std::byte>(buffer), 8);
+        // assert
+        ASSERT_EQ(read_bytes, 2);
+        EXPECT_EQ(std::string(reinterpret_cast<const char*>(buffer.data()), read_bytes), "89");
+    }
+    // cleanup
+    std::filesystem::remove(path);
+}
+
+TEST(MappedFileChecks, read_returns_zero_when_offset_is_past_the_end) {
+    // arrange
+    const auto path = std::filesystem::temp_directory_path() / "mapped_file_read_past.bin";
+    const std::string content = "0123456789";
+    {
+        std::ofstream out(path, std::ios::binary);
+        out << content;
+    }
+    {
+        MappedFile mapped(path);
+        ASSERT_TRUE(mapped.is_valid());
+        std::array<std::byte, 4> buffer{};
+        // act
+        const std::size_t read_bytes = mapped.read(std::span<std::byte>(buffer), content.size());
+        // assert
+        EXPECT_EQ(read_bytes, 0);
+    }
+    // cleanup
+    std::filesystem::remove(path);
+}
+
+TEST(MappedFileChecks, read_uses_the_requested_offset_on_every_call) {
+    // arrange
+    const auto path = std::filesystem::temp_directory_path() / "mapped_file_read_reverse.bin";
+    const std::string content = "0123456789";
+    {
+        std::ofstream out(path, std::ios::binary);
+        out << content;
+    }
+    {
+        MappedFile mapped(path);
+        ASSERT_TRUE(mapped.is_valid());
+        std::array<std::byte, 2> later{};
+        std::array<std::byte, 2> earlier{};
+        // act
+        const std::size_t later_bytes = mapped.read(std::span<std::byte>(later), 6);
+        const std::size_t earlier_bytes = mapped.read(std::span<std::byte>(earlier), 2);
+        // assert
+        ASSERT_EQ(later_bytes, 2);
+        ASSERT_EQ(earlier_bytes, 2);
+        EXPECT_EQ(std::string(reinterpret_cast<const char*>(later.data()), later.size()), "67");
+        EXPECT_EQ(std::string(reinterpret_cast<const char*>(earlier.data()), earlier.size()), "23");
+    }
+    // cleanup
+    std::filesystem::remove(path);
+}
+
+TEST(MappedFileChecks, read_returns_zero_on_invalid_mapping) {
+    // arrange
+    MappedFile mapped;
+    std::array<std::byte, 4> buffer{};
+    // act
+    const std::size_t read_bytes = mapped.read(std::span<std::byte>(buffer), 0);
+    // assert
+    EXPECT_EQ(read_bytes, 0);
 }
 
 TEST(MappedFileChecks, prefetch_keeps_mapping_valid) {

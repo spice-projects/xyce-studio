@@ -227,6 +227,7 @@ component MainWindow {
                 font_size: 13px;
                 horizontal_align: Align.stretch;
                 vertical_align: Align.stretch;
+                line_numbers: true;
                 on_changed: {
                     netlist_text = value;
                     netlist_edited();

@@ -1,9 +1,12 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <memory>
 #include <utility>
 #include <vector>
+
+#include "core/data_reader.h"
 
 template <typename T>
 class View
@@ -55,10 +58,10 @@ public:
     View(const View&) = delete;
 
     View(View&& other) noexcept :
-        m_pointer(std::exchange(other.m_pointer, nullptr)), m_size(std::exchange(other.m_size, 0)), m_stride(std::exchange(other.m_stride, 1)), m_data(std::move(other.m_data)), m_data_owner(std::move(other.m_data_owner)) {}
+        m_pointer(std::exchange(other.m_pointer, nullptr)), m_size(std::exchange(other.m_size, 0)), m_stride(std::exchange(other.m_stride, 1)), m_data(std::move(other.m_data)), m_data_owner(std::move(other.m_data_owner)), m_reader(std::move(other.m_reader)), m_source_offset(std::exchange(other.m_source_offset, 0)) {}
 
-    View(const T* pointer, const size_t size, const size_t stride = 1, std::shared_ptr<View> data_owner = nullptr) :
-        m_pointer(const_cast<T*>(pointer)), m_size(size), m_stride(stride), m_data({}), m_data_owner(data_owner) {}
+    View(const T* pointer, const size_t size, const size_t stride = 1, std::shared_ptr<View> data_owner = nullptr, std::shared_ptr<const DataReader> reader = nullptr, const size_t source_offset = 0) :
+        m_pointer(const_cast<T*>(pointer)), m_size(size), m_stride(stride), m_data({}), m_data_owner(std::move(data_owner)), m_reader(std::move(reader)), m_source_offset(source_offset) {}
 
     explicit View(std::vector<T>&& vector) :
         m_stride(1), m_data(std::move(vector)), m_data_owner(nullptr) {
@@ -81,6 +84,8 @@ public:
             m_stride = std::exchange(other.m_stride, 1);
             m_data = std::move(other.m_data);
             m_data_owner = std::move(other.m_data_owner);
+            m_reader = std::move(other.m_reader);
+            m_source_offset = std::exchange(other.m_source_offset, 0);
         }
         return *this;
     }
@@ -92,6 +97,10 @@ public:
     [[nodiscard]] const T* data() const { return m_pointer; }
 
     [[nodiscard]] size_t stride() const { return m_stride; }
+
+    [[nodiscard]] const std::shared_ptr<const DataReader>& reader() const { return m_reader; }
+
+    [[nodiscard]] size_t source_offset() const { return m_source_offset; }
 
     [[nodiscard]] bool empty() const { return m_size == 0; }
 
@@ -110,4 +119,8 @@ private:
     std::vector<T> m_data;
 
     std::shared_ptr<View> m_data_owner;
+
+    std::shared_ptr<const DataReader> m_reader;
+
+    std::size_t m_source_offset = 0;
 };

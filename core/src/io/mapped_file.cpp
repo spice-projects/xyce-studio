@@ -1,5 +1,9 @@
 #include "mapped_file.h"
 
+#include <algorithm>
+#include <cerrno>
+#include <limits>
+
 #ifdef _WIN32
 namespace
 {
@@ -145,6 +149,50 @@ const char* MappedFile::data() const noexcept {
 std::size_t MappedFile::size() const noexcept {
     // return mapped size
     return m_size;
+}
+
+std::size_t MappedFile::read(const std::span<std::byte> destination, const std::size_t offset) const {
+    // reject a request without a mapped file
+    if (m_data == nullptr || offset >= m_size)
+        return 0;
+    // clamp the request to the mapped range
+    const std::size_t length = std::min(destination.size(), m_size - offset);
+#ifdef _WIN32
+    // move the file pointer to the requested offset
+    LARGE_INTEGER position{};
+    position.QuadPart = static_cast<LONGLONG>(offset);
+    if (!SetFilePointerEx(m_file_handle, position, nullptr, FILE_BEGIN))
+        return 0;
+    // read the range in chunks the platform can address
+    std::size_t total = 0;
+    while (total < length) {
+        // bytes this call reads
+        const DWORD chunk = static_cast<DWORD>(std::min<std::size_t>(length - total, std::numeric_limits<DWORD>::max()));
+        // bytes the call returned
+        DWORD read_bytes = 0;
+        if (!ReadFile(m_file_handle, destination.data() + total, chunk, &read_bytes, nullptr) || read_bytes == 0)
+            break;
+        // advance the total
+        total += static_cast<std::size_t>(read_bytes);
+    }
+    return total;
+#else
+    // read the range in one or more positioned reads
+    std::size_t total = 0;
+    while (total < length) {
+        // bytes the call returned
+        const ssize_t read_bytes = pread(m_fd, destination.data() + total, length - total, static_cast<off_t>(offset + total));
+        // retry an interrupted read
+        if (read_bytes < 0 && errno == EINTR)
+            continue;
+        // stop on an error or the end of the file
+        if (read_bytes <= 0)
+            break;
+        // advance the total
+        total += static_cast<std::size_t>(read_bytes);
+    }
+    return total;
+#endif
 }
 
 void MappedFile::prefetch() const noexcept {

@@ -2,6 +2,9 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <span>
+
+#include "core/data_reader.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -18,14 +21,14 @@
 #include <unistd.h>
 #endif
 
-class MappedFile
+class MappedFile : public DataReader
 {
 public:
     MappedFile() = default;
 
     explicit MappedFile(const std::filesystem::path& path);
 
-    ~MappedFile() noexcept;
+    ~MappedFile() noexcept override;
 
     MappedFile(const MappedFile&) = delete;
 
@@ -40,6 +43,8 @@ public:
     [[nodiscard]] const char* data() const noexcept;
 
     [[nodiscard]] std::size_t size() const noexcept;
+
+    [[nodiscard]] std::size_t read(std::span<std::byte> destination, std::size_t offset) const override;
 
     void prefetch() const noexcept;
 

@@ -1,6 +1,11 @@
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <memory>
 #include <set>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -101,8 +106,7 @@ TEST(ChartRatioTest, logarithmic_ratio_with_non_positive_range_clamps_into_the_l
     ChartEngine chart(&expression_manager, &step_information, AbscissaScale::DECADE, 1000);
     // act
     const double value = chart.ratio_to_abscissa_value(0.5);
-    // assert — the non-positive bound is clamped to a fraction of the positive
-    // bound like the layout, so interaction mapping matches the drawn plot
+    // assert
     ASSERT_TRUE(std::isfinite(value));
     ASSERT_NEAR(value, 1e-5 * std::pow(10.0 / 1e-5, 0.5), 1e-9);
 }
@@ -177,7 +181,6 @@ TEST(ChartRatioTest, hovered_series_text_after_zoom) {
     ChartEngine chart(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
     chart.plot_series({expression_manager.expressions()[1]});
     // act
-    // zoom from 1.2s to 1.8s (ratios 0.24 to 0.36)
     chart.update_zoom_window(0.24, 0.36, 0.0, 1.0);
     const double hovered_x = chart.plot_ratio_to_abscissa_value(0.5);
     const std::string text = chart.hovered_series_text(hovered_x);
@@ -239,9 +242,7 @@ TEST(ChartFormatTest, metric_bumps_kilo_mantissa_to_mega) {
     EXPECT_EQ(ChartEngine::format_metric(1e10, "V"), "10 GV");
 }
 
-// ========================================================================================
 // ratio clamping and zoom window handling
-// ========================================================================================
 
 TEST(ChartZoomTest, ratio_clamps_to_unit_interval) {
     // arrange
@@ -255,7 +256,7 @@ TEST(ChartZoomTest, ratio_clamps_to_unit_interval) {
     // act
     const double below = chart.ratio_to_abscissa_value(-0.5);
     const double above = chart.ratio_to_abscissa_value(1.5);
-    // assert — out-of-range ratios clamp to the range endpoints
+    // assert
     ASSERT_NEAR(below, 0.0, 1e-9);
     ASSERT_NEAR(above, 10.0, 1e-9);
 }
@@ -289,7 +290,7 @@ TEST(ChartZoomTest, update_zoom_window_without_ratios_keeps_window) {
     StepInformation step_information({"time"}, {{}}, {{0.0, 3.0}});
     ChartEngine chart(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
     chart.update_zoom_window(0.2, 0.4, -1.0, -1.0);
-    // act — a call without ratios leaves the stored window untouched
+    // act
     chart.update_zoom_window(-1.0, -1.0, -1.0, -1.0);
     // assert
     const auto& zoom = chart.zoom_window();
@@ -312,14 +313,12 @@ TEST(ChartZoomTest, reset_zoom_window_restores_full_range) {
     chart.update_zoom_window(0.2, 0.4, -1.0, -1.0);
     // act
     chart.reset_zoom_window(true, false);
-    // assert — the visible range spans the full data again
+    // assert
     ASSERT_NEAR(chart.plot_ratio_to_abscissa_value(0.0), 0.0, 1e-9);
     ASSERT_NEAR(chart.plot_ratio_to_abscissa_value(1.0), 5.0, 1e-9);
 }
 
-// ========================================================================================
 // series and step management
-// ========================================================================================
 
 TEST(ChartSeriesTest, selected_expressions_returns_plotted_expressions) {
     // arrange
@@ -338,6 +337,240 @@ TEST(ChartSeriesTest, selected_expressions_returns_plotted_expressions) {
     // assert
     ASSERT_EQ(selected.size(), 1);
     EXPECT_EQ(&std::get<Expression<double>>(*selected[0]), &std::get<Expression<double>>(*expression_manager.expressions()[1]));
+}
+
+TEST(ChartSeriesTest, file_backed_series_share_one_row_read) {
+    // arrange
+    const std::vector<double> source = {0, 10, 100, 1, 11, 101, 2, 12, 102};
+    const std::string bytes(reinterpret_cast<const char*>(source.data()), source.size() * sizeof(double));
+    class BufferReader final : public DataReader
+    {
+    public:
+        explicit BufferReader(std::string content) :
+            m_content(std::move(content)) {}
+
+        std::size_t read(const std::span<std::byte> destination, const std::size_t offset) const override {
+            // reject a read past the end
+            if (offset >= m_content.size())
+                return 0;
+            // clamp the read to the content
+            const std::size_t length = std::min(destination.size(), m_content.size() - offset);
+            // copy the requested range
+            std::memcpy(destination.data(), m_content.data() + offset, length);
+            // account for the bytes read
+            m_bytes += length;
+            // return the bytes read
+            return length;
+        }
+
+        [[nodiscard]] std::size_t bytes() const { return m_bytes; }
+
+    private:
+        std::string m_content;
+
+        mutable std::size_t m_bytes = 0;
+    };
+    auto reader = std::make_shared<BufferReader>(bytes);
+    std::vector<std::pair<size_t, size_t>> step_slices = {{0, 3}};
+    std::vector<AnyExpression> expressions;
+    std::vector<View<double>> time_steps;
+    time_steps.emplace_back(source.data(), 3, 3, nullptr, reader, 0);
+    expressions.emplace_back(Expression<double>("time", std::move(time_steps), "s"));
+    std::vector<View<double>> first_steps;
+    first_steps.emplace_back(source.data() + 1, 3, 3, nullptr, reader, sizeof(double));
+    expressions.emplace_back(Expression<double>("V1", std::move(first_steps), "V"));
+    std::vector<View<double>> second_steps;
+    second_steps.emplace_back(source.data() + 2, 3, 3, nullptr, reader, 2 * sizeof(double));
+    expressions.emplace_back(Expression<double>("V2", std::move(second_steps), "V"));
+    ExpressionManager expression_manager(expressions, step_slices);
+    StepInformation step_information({"time"}, {{}}, {{0.0, 2.0}});
+    ChartEngine chart(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
+    // act
+    chart.plot_series({expression_manager.evaluate("V1"), expression_manager.evaluate("V2")});
+    // assert
+    EXPECT_EQ(reader->bytes(), 72);
+    ASSERT_EQ(chart.series().size(), 2);
+    const auto& first_views = std::get<2>(chart.series().at("V1")).at(0);
+    ASSERT_EQ(first_views.second.size(), 3);
+    EXPECT_EQ(first_views.second[0], 10.0);
+    EXPECT_EQ(first_views.second[1], 11.0);
+    EXPECT_EQ(first_views.second[2], 12.0);
+}
+
+TEST(ChartSeriesTest, a_complex_file_backed_series_is_read_once) {
+    // arrange
+    const std::vector<std::complex<double>> source = {{0, 0}, {1, 0}, {1, 0}, {10, 0}, {2, 0}, {100, 0}};
+    const std::string bytes(reinterpret_cast<const char*>(source.data()), source.size() * sizeof(std::complex<double>));
+    class BufferReader final : public DataReader
+    {
+    public:
+        explicit BufferReader(std::string content) :
+            m_content(std::move(content)) {}
+
+        std::size_t read(const std::span<std::byte> destination, const std::size_t offset) const override {
+            // reject a read past the end
+            if (offset >= m_content.size())
+                return 0;
+            // clamp the read to the content
+            const std::size_t length = std::min(destination.size(), m_content.size() - offset);
+            // copy the requested range
+            std::memcpy(destination.data(), m_content.data() + offset, length);
+            // account for the bytes read
+            m_bytes += length;
+            // return the bytes read
+            return length;
+        }
+
+        [[nodiscard]] std::size_t bytes() const { return m_bytes; }
+
+    private:
+        std::string m_content;
+
+        mutable std::size_t m_bytes = 0;
+    };
+    auto reader = std::make_shared<BufferReader>(bytes);
+    std::vector<std::pair<size_t, size_t>> step_slices = {{0, 3}};
+    std::vector<AnyExpression> expressions;
+    std::vector<View<double>> time_steps;
+    time_steps.emplace_back(reinterpret_cast<const double*>(source.data()), 3, 4, nullptr, reader, 0);
+    expressions.emplace_back(Expression<double>("time", std::move(time_steps), "s"));
+    std::vector<View<std::complex<double>>> signal_steps;
+    signal_steps.emplace_back(source.data() + 1, 3, 2, nullptr, reader, sizeof(std::complex<double>));
+    expressions.emplace_back(Expression<std::complex<double>>("S11", std::move(signal_steps), ""));
+    ExpressionManager expression_manager(expressions, step_slices);
+    StepInformation step_information({"time"}, {{}}, {{0.0, 2.0}});
+    ChartEngine chart(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
+    // act
+    chart.plot_series({expression_manager.evaluate("S11")});
+    // assert
+    EXPECT_EQ(reader->bytes(), 96);
+    ASSERT_EQ(chart.series().size(), 2);
+    const auto& db_views = std::get<2>(chart.series().at("db(S11)")).at(0);
+    ASSERT_EQ(db_views.second.size(), 3);
+    EXPECT_NEAR(db_views.second[0], 0.0, 1e-9);
+    EXPECT_NEAR(db_views.second[1], 20.0, 1e-9);
+    EXPECT_NEAR(db_views.second[2], 40.0, 1e-9);
+}
+
+TEST(ChartSeriesTest, a_complex_series_with_no_selected_steps_reads_nothing) {
+    // arrange
+    const std::vector<std::complex<double>> source = {{0, 0}, {1, 0}, {1, 0}, {10, 0}, {2, 0}, {100, 0}};
+    const std::string bytes(reinterpret_cast<const char*>(source.data()), source.size() * sizeof(std::complex<double>));
+    class BufferReader final : public DataReader
+    {
+    public:
+        explicit BufferReader(std::string content) :
+            m_content(std::move(content)) {}
+
+        std::size_t read(const std::span<std::byte> destination, const std::size_t offset) const override {
+            // reject a read past the end
+            if (offset >= m_content.size())
+                return 0;
+            // clamp the read to the content
+            const std::size_t length = std::min(destination.size(), m_content.size() - offset);
+            // copy the requested range
+            std::memcpy(destination.data(), m_content.data() + offset, length);
+            // account for the bytes read
+            m_bytes += length;
+            // return the bytes read
+            return length;
+        }
+
+        [[nodiscard]] std::size_t bytes() const { return m_bytes; }
+
+    private:
+        std::string m_content;
+
+        mutable std::size_t m_bytes = 0;
+    };
+    auto reader = std::make_shared<BufferReader>(bytes);
+    std::vector<std::pair<size_t, size_t>> step_slices = {{0, 3}};
+    std::vector<AnyExpression> expressions;
+    std::vector<View<double>> time_steps;
+    time_steps.emplace_back(reinterpret_cast<const double*>(source.data()), 3, 4, nullptr, reader, 0);
+    expressions.emplace_back(Expression<double>("time", std::move(time_steps), "s"));
+    std::vector<View<std::complex<double>>> signal_steps;
+    signal_steps.emplace_back(source.data() + 1, 3, 2, nullptr, reader, sizeof(std::complex<double>));
+    expressions.emplace_back(Expression<std::complex<double>>("S11", std::move(signal_steps), ""));
+    ExpressionManager expression_manager(expressions, step_slices);
+    StepInformation step_information({"time"}, {{}}, {{0.0, 2.0}});
+    ChartEngine chart(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
+    chart.set_selected_steps({});
+    // act
+    chart.plot_series({expression_manager.evaluate("S11")});
+    // assert
+    EXPECT_EQ(reader->bytes(), 0);
+    const auto selected = chart.selected_expressions();
+    ASSERT_EQ(selected.size(), 1);
+    EXPECT_EQ(selected.front(), expression_manager.evaluate("S11"));
+    // act
+    chart.set_selected_steps({0});
+    // assert
+    EXPECT_EQ(reader->bytes(), 96);
+    ASSERT_EQ(chart.series().size(), 2);
+}
+
+TEST(ChartSeriesTest, an_empty_step_selection_reads_no_file_backed_data) {
+    // arrange
+    const std::vector<double> source = {0, 10, 1, 11, 2, 12};
+    const std::string bytes(reinterpret_cast<const char*>(source.data()), source.size() * sizeof(double));
+    class BufferReader final : public DataReader
+    {
+    public:
+        explicit BufferReader(std::string content) :
+            m_content(std::move(content)) {}
+
+        std::size_t read(const std::span<std::byte> destination, const std::size_t offset) const override {
+            // reject a read past the end
+            if (offset >= m_content.size())
+                return 0;
+            // clamp the read to the content
+            const std::size_t length = std::min(destination.size(), m_content.size() - offset);
+            // copy the requested range
+            std::memcpy(destination.data(), m_content.data() + offset, length);
+            // account for the bytes read
+            m_bytes += length;
+            // return the bytes read
+            return length;
+        }
+
+        [[nodiscard]] std::size_t bytes() const { return m_bytes; }
+
+    private:
+        std::string m_content;
+
+        mutable std::size_t m_bytes = 0;
+    };
+    auto reader = std::make_shared<BufferReader>(bytes);
+    std::vector<std::pair<size_t, size_t>> step_slices = {{0, 3}};
+    std::vector<AnyExpression> expressions;
+    std::vector<View<double>> time_steps;
+    time_steps.emplace_back(source.data(), 3, 2, nullptr, reader, 0);
+    expressions.emplace_back(Expression<double>("time", std::move(time_steps), "s"));
+    std::vector<View<double>> signal_steps;
+    signal_steps.emplace_back(source.data() + 1, 3, 2, nullptr, reader, sizeof(double));
+    expressions.emplace_back(Expression<double>("V1", std::move(signal_steps), "V"));
+    ExpressionManager expression_manager(expressions, step_slices);
+    StepInformation step_information({"time"}, {{}}, {{0.0, 2.0}});
+    ChartEngine chart(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
+    chart.set_selected_steps({});
+    // act
+    chart.plot_series({expression_manager.evaluate("V1")});
+    // assert
+    EXPECT_EQ(reader->bytes(), 0);
+    const auto selected = chart.selected_expressions();
+    ASSERT_EQ(selected.size(), 1);
+    EXPECT_EQ(selected.front(), expression_manager.evaluate("V1"));
+    // act
+    chart.set_selected_steps({0});
+    // assert
+    EXPECT_EQ(reader->bytes(), 48);
+    ASSERT_EQ(chart.series().size(), 1);
+    const auto& views = std::get<2>(chart.series().at("V1")).at(0);
+    ASSERT_EQ(views.second.size(), 3);
+    EXPECT_EQ(views.second[0], 10.0);
+    EXPECT_EQ(views.second[1], 11.0);
+    EXPECT_EQ(views.second[2], 12.0);
 }
 
 TEST(ChartSeriesTest, plotting_empty_set_removes_existing_series) {
@@ -389,14 +622,14 @@ TEST(ChartSeriesTest, selected_steps_default_to_all_steps) {
     ChartEngine chart(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
     // act
     const auto& steps = chart.selected_steps();
-    // assert — a fresh chart selects every available step
+    // assert
     ASSERT_EQ(steps.size(), 2);
     EXPECT_NE(steps.find(0u), steps.end());
     EXPECT_NE(steps.find(1u), steps.end());
 }
 
 TEST(ChartSeriesTest, update_preserves_step_selection_and_replots_from_new_data) {
-    // arrange — two stepped runs, plot narrowed to the first step
+    // arrange
     std::vector<double> abscissa_data = {0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0};
     std::vector<double> voltage_data = {1.0, 2.0, 3.0, 4.0, 2.0, 3.0, 4.0, 5.0};
     std::vector<std::pair<size_t, size_t>> step_slices = {{0, 4}, {4, 8}};
@@ -409,7 +642,7 @@ TEST(ChartSeriesTest, update_preserves_step_selection_and_replots_from_new_data)
     std::set<size_t> first_step = {0};
     chart.set_selected_steps(first_step);
     chart.plot_series({expression_manager.expressions()[1]});
-    // act — simulate a re-run producing fresh data for the same signals
+    // act
     std::vector<double> new_abscissa_data = {0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0};
     std::vector<double> new_voltage_data = {10.0, 20.0, 30.0, 40.0, 20.0, 30.0, 40.0, 50.0};
     std::vector<std::pair<size_t, size_t>> new_step_slices = {{0, 4}, {4, 8}};
@@ -419,7 +652,7 @@ TEST(ChartSeriesTest, update_preserves_step_selection_and_replots_from_new_data)
     ExpressionManager new_expression_manager(new_expressions, new_step_slices);
     StepInformation new_step_information({"R1"}, {{1000.0, 2000.0}}, {{0.0, 3.0}, {0.0, 3.0}});
     chart.update(&new_expression_manager, &new_step_information, AbscissaScale::LINEAR);
-    // assert — the step selection survives the re-run
+    // assert
     ASSERT_EQ(chart.selected_steps().size(), 1);
     EXPECT_EQ(*chart.selected_steps().begin(), 0u);
     // the restored series points into the new data, not the previous run
@@ -431,8 +664,46 @@ TEST(ChartSeriesTest, update_preserves_step_selection_and_replots_from_new_data)
     EXPECT_NE(text.find("V(out)=25 V"), std::string::npos);
 }
 
+TEST(ChartSeriesTest, update_restores_a_pending_complex_selection_without_steps) {
+    // arrange
+    std::vector<std::pair<size_t, size_t>> step_slices = {{0, 3}};
+    std::vector<double> time_data = {0.0, 1.0, 2.0};
+    std::vector<std::complex<double>> s11_data = {{1, 0}, {10, 0}, {100, 0}};
+    std::vector<AnyExpression> expressions;
+    expressions.emplace_back(Expression<double>("time", std::move(time_data), step_slices, "s"));
+    expressions.emplace_back(Expression<std::complex<double>>("S11", std::move(s11_data), step_slices, ""));
+    ExpressionManager expression_manager(expressions, step_slices);
+    StepInformation step_information({"time"}, {{}}, {{0.0, 2.0}});
+    ChartEngine chart(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
+    chart.set_selected_steps({});
+    chart.plot_series({expression_manager.evaluate("S11")});
+    // act
+    std::vector<std::pair<size_t, size_t>> new_step_slices = {{0, 3}};
+    std::vector<double> new_time_data = {0.0, 1.0, 2.0};
+    std::vector<std::complex<double>> new_s11_data = {{2, 0}, {20, 0}, {200, 0}};
+    std::vector<AnyExpression> new_expressions;
+    new_expressions.emplace_back(Expression<double>("time", std::move(new_time_data), new_step_slices, "s"));
+    new_expressions.emplace_back(Expression<std::complex<double>>("S11", std::move(new_s11_data), new_step_slices, ""));
+    ExpressionManager new_expression_manager(new_expressions, new_step_slices);
+    StepInformation new_step_information({"time"}, {{}}, {{0.0, 2.0}});
+    chart.update(&new_expression_manager, &new_step_information, AbscissaScale::LINEAR);
+    // assert
+    const auto restored = chart.selected_expressions();
+    ASSERT_EQ(restored.size(), 1);
+    EXPECT_EQ(restored.front(), new_expression_manager.evaluate("S11"));
+    // act
+    chart.set_selected_steps({0});
+    // assert
+    ASSERT_EQ(chart.series().size(), 2);
+    const auto& db_views = std::get<2>(chart.series().at("db(S11)")).at(0);
+    ASSERT_EQ(db_views.second.size(), 3);
+    EXPECT_NEAR(db_views.second[0], 20.0 * std::log10(2.0), 1e-9);
+    EXPECT_NEAR(db_views.second[1], 20.0 * std::log10(20.0), 1e-9);
+    EXPECT_NEAR(db_views.second[2], 20.0 * std::log10(200.0), 1e-9);
+}
+
 TEST(ChartSeriesTest, update_drops_series_missing_from_new_data) {
-    // arrange — a chart with a plotted series
+    // arrange
     std::vector<double> abscissa_data = {0.0, 1.0, 2.0, 3.0};
     std::vector<double> voltage_data = {1.0, 2.0, 3.0, 4.0};
     std::vector<std::pair<size_t, size_t>> step_slices = {{0, 4}};
@@ -443,7 +714,7 @@ TEST(ChartSeriesTest, update_drops_series_missing_from_new_data) {
     StepInformation step_information({"time"}, {{}}, {{0.0, 3.0}});
     ChartEngine chart(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
     chart.plot_series({expression_manager.expressions()[1]});
-    // act — the re-run produces data without the plotted signal
+    // act
     std::vector<double> new_abscissa_data = {0.0, 1.0, 2.0, 3.0};
     std::vector<std::pair<size_t, size_t>> new_step_slices = {{0, 4}};
     std::vector<AnyExpression> new_expressions;
@@ -451,13 +722,13 @@ TEST(ChartSeriesTest, update_drops_series_missing_from_new_data) {
     ExpressionManager new_expression_manager(new_expressions, new_step_slices);
     StepInformation new_step_information({"time"}, {{}}, {{0.0, 3.0}});
     chart.update(&new_expression_manager, &new_step_information, AbscissaScale::LINEAR);
-    // assert — the unresolvable series is gone without crashing
+    // assert
     EXPECT_TRUE(chart.selected_expressions().empty());
     EXPECT_EQ(chart.hovered_series_text(1.5), "");
 }
 
 TEST(ChartSeriesTest, set_selected_steps_drops_unselected_step_data) {
-    // arrange — two stepped runs of the same expression
+    // arrange
     std::vector<double> abscissa_data = {0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0};
     std::vector<double> voltage_data = {1.0, 2.0, 3.0, 4.0, 2.0, 3.0, 4.0, 5.0};
     std::vector<std::pair<size_t, size_t>> step_slices = {{0, 4}, {4, 8}};
@@ -471,19 +742,17 @@ TEST(ChartSeriesTest, set_selected_steps_drops_unselected_step_data) {
     std::set<size_t> both_steps = {0, 1};
     chart.set_selected_steps(both_steps);
     chart.plot_series({expression_manager.expressions()[1]});
-    // act — narrow the selection to the second step
+    // act
     std::set<size_t> second_step = {1};
     chart.set_selected_steps(second_step);
-    // assert — the hover text groups a single step as a plain value, not a list
+    // assert
     const std::string text = chart.hovered_series_text(1.5);
     EXPECT_NE(text.find("V(out)="), std::string::npos);
     EXPECT_EQ(text.find("V(out)="), text.rfind("V(out)="));
     EXPECT_EQ(text.find("["), std::string::npos);
 }
 
-// ========================================================================================
 // hover text edge cases
-// ========================================================================================
 
 TEST(ChartHoverTest, hovered_series_text_is_empty_without_series) {
     // arrange
@@ -499,7 +768,7 @@ TEST(ChartHoverTest, hovered_series_text_is_empty_without_series) {
 }
 
 TEST(ChartHoverTest, hovered_series_text_groups_multiple_steps) {
-    // arrange — two stepped runs with different values at the same abscissa
+    // arrange
     std::vector<double> abscissa_data = {0.0, 1.0, 2.0, 3.0, 0.0, 1.0, 2.0, 3.0};
     std::vector<double> voltage_data = {1.0, 2.0, 3.0, 4.0, 2.0, 3.0, 4.0, 5.0};
     std::vector<std::pair<size_t, size_t>> step_slices = {{0, 4}, {4, 8}};
@@ -514,12 +783,12 @@ TEST(ChartHoverTest, hovered_series_text_groups_multiple_steps) {
     chart.plot_series({expression_manager.expressions()[1]});
     // act
     const std::string text = chart.hovered_series_text(1.5);
-    // assert — both step values are grouped in a bracketed list
+    // assert
     EXPECT_NE(text.find("V(out)=[2.5 V, 3.5 V]"), std::string::npos);
 }
 
 TEST(ChartZoomTest, new_chart_joins_the_shared_abscissa_zoom_window) {
-    // arrange — a zoomed reference chart and a fresh chart added afterwards
+    // arrange
     std::vector<double> abscissa_data = {0.0, 1.0, 2.0, 3.0, 4.0, 5.0};
     std::vector<double> voltage_data = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
     std::vector<std::pair<size_t, size_t>> step_slices = {{0, 6}};
@@ -532,12 +801,12 @@ TEST(ChartZoomTest, new_chart_joins_the_shared_abscissa_zoom_window) {
     zoomed.plot_series({expression_manager.expressions()[1]});
     // zoom the reference chart horizontally to the [1, 3] quarter of the range
     zoomed.update_zoom_window(0.25, 0.75, -1, -1);
-    // act — the new chart joins the shared horizontal zoom of the panel
+    // act
     ChartEngine joined(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
     const auto& shared = zoomed.zoom_window();
     joined.update_zoom_window(std::get<0>(shared), std::get<2>(shared), -1, -1);
     joined.plot_series({});
-    // assert — identical abscissa range, vertical zoom stays unset in the new chart
+    // assert
     EXPECT_EQ(joined.abscissa_left_value(), zoomed.abscissa_left_value());
     EXPECT_EQ(joined.abscissa_right_value(), zoomed.abscissa_right_value());
     EXPECT_EQ(std::get<0>(joined.zoom_window()), std::get<0>(shared));
@@ -547,7 +816,7 @@ TEST(ChartZoomTest, new_chart_joins_the_shared_abscissa_zoom_window) {
 }
 
 TEST(ChartAxisTest, replotted_y1_series_does_not_increment_the_axis_refcount) {
-    // arrange — a series assigned to the west axis (index 0)
+    // arrange
     std::vector<double> abscissa_data = {0.0, 1.0, 2.0};
     std::vector<double> voltage_data = {1.0, 2.0, 3.0};
     std::vector<std::pair<size_t, size_t>> step_slices = {{0, 3}};
@@ -559,18 +828,18 @@ TEST(ChartAxisTest, replotted_y1_series_does_not_increment_the_axis_refcount) {
     ChartEngine chart(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
     chart.plot_series({expression_manager.expressions()[1]});
     ASSERT_EQ(chart.axes()[0].plots, 1);
-    // act — re-plot the same expression: the Y1 assignment must be kept
+    // act
     chart.plot_series({expression_manager.expressions()[1]});
-    // assert — the y1 ref count does not grow on replots
+    // assert
     EXPECT_EQ(chart.axes()[0].plots, 1);
-    // act — remove the series
+    // act
     chart.plot_series({});
-    // assert — the axis is released exactly once and back to unused
+    // assert
     EXPECT_EQ(chart.axes()[0].plots, 0);
 }
 
 TEST(ChartAxisTest, empty_step_spans_are_ignored_without_out_of_bounds_reads) {
-    // arrange — one step whose slice covers zero samples
+    // arrange
     std::vector<double> abscissa_data = {0.0, 1.0, 2.0};
     std::vector<double> voltage_data = {1.0, 2.0, 3.0};
     std::vector<std::pair<size_t, size_t>> step_slices = {{0, 3}, {0, 0}};
@@ -580,19 +849,18 @@ TEST(ChartAxisTest, empty_step_spans_are_ignored_without_out_of_bounds_reads) {
     ExpressionManager expression_manager(expressions, step_slices);
     StepInformation step_information({"time"}, {{}}, {{0.0, 2.0}, {0.0, 2.0}});
     ChartEngine chart(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
-    // act — plot selecting the empty step must not read out of bounds
+    // act
     std::set<size_t> both_steps = {0, 1};
     chart.set_selected_steps(both_steps);
     chart.plot_series({expression_manager.expressions()[1]});
-    // assert — the plotted step keeps its range and the empty step leaves the
-    // axis extrema untouched
+    // assert
     EXPECT_EQ(chart.axes()[0].min_value, 1.0);
     EXPECT_EQ(chart.axes()[0].max_value, 3.0);
     EXPECT_FALSE(chart.hovered_series_text(1.0).empty());
 }
 
 TEST(ChartExtremaTest, non_finite_samples_do_not_reach_the_axis_extrema) {
-    // arrange — a series whose first sample is nan
+    // arrange
     std::vector<double> abscissa_data = {0.0, 1.0, 2.0, 3.0};
     std::vector<double> voltage_data = {std::nan(""), 3.0, 4.0, 5.0};
     std::vector<std::pair<size_t, size_t>> step_slices = {{0, 4}};
@@ -604,7 +872,7 @@ TEST(ChartExtremaTest, non_finite_samples_do_not_reach_the_axis_extrema) {
     ChartEngine chart(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
     // act
     chart.plot_series({expression_manager.expressions()[1]});
-    // assert — the axis extrema come from the finite samples only
+    // assert
     EXPECT_EQ(chart.axes()[0].min_value, 3.0);
     EXPECT_EQ(chart.axes()[0].max_value, 5.0);
     // the ordinate range stays finite through the padded autorange
@@ -614,7 +882,7 @@ TEST(ChartExtremaTest, non_finite_samples_do_not_reach_the_axis_extrema) {
 }
 
 TEST(ChartExtremaTest, deselected_outlier_step_no_longer_stretches_the_axis) {
-    // arrange — two steps with disjoint value ranges
+    // arrange
     std::vector<double> abscissa_data = {0.0, 1.0, 2.0, 0.0, 1.0, 2.0};
     std::vector<double> voltage_data = {1.0, 2.0, 3.0, 100.0, 110.0, 120.0};
     std::vector<std::pair<size_t, size_t>> step_slices = {{0, 3}, {3, 6}};
@@ -628,17 +896,17 @@ TEST(ChartExtremaTest, deselected_outlier_step_no_longer_stretches_the_axis) {
     chart.set_selected_steps(both_steps);
     chart.plot_series({expression_manager.expressions()[1]});
     ASSERT_EQ(chart.axes()[0].max_value, 120.0);
-    // act — deselect the outlier step
+    // act
     std::set<size_t> first_only = {0};
     chart.set_selected_steps(first_only);
-    // assert — the axis extrema track the retained step only
+    // assert
     EXPECT_EQ(chart.axes()[0].min_value, 1.0);
     EXPECT_EQ(chart.axes()[0].max_value, 3.0);
     ASSERT_LT(chart.axes()[0].plot_min_value, chart.axes()[0].plot_max_value);
 }
 
 TEST(ChartExtremaTest, axis_falls_back_to_the_default_range_when_no_step_is_plotted) {
-    // arrange — one plotted series
+    // arrange
     std::vector<double> abscissa_data = {0.0, 1.0, 2.0};
     std::vector<double> voltage_data = {1.0, 2.0, 3.0};
     std::vector<std::pair<size_t, size_t>> step_slices = {{0, 3}};
@@ -649,15 +917,15 @@ TEST(ChartExtremaTest, axis_falls_back_to_the_default_range_when_no_step_is_plot
     StepInformation step_information({"time"}, {{}}, {{0.0, 2.0}});
     ChartEngine chart(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
     chart.plot_series({expression_manager.expressions()[1]});
-    // act — deselect every step
+    // act
     chart.set_selected_steps({});
-    // assert — the axis keeps a usable default range instead of a nan window
+    // assert
     EXPECT_EQ(chart.axes()[0].plot_min_value, 0.0);
     EXPECT_EQ(chart.axes()[0].plot_max_value, 1.0);
 }
 
 TEST(ChartUpdateTest, update_prunes_step_selections_beyond_the_new_dataset) {
-    // arrange — a chart with three selected steps over a three step dataset
+    // arrange
     std::vector<double> abscissa_a = {0.0, 1.0, 0.0, 1.0, 0.0, 1.0};
     std::vector<double> voltage_a = {1.0, 2.0, 1.0, 2.0, 1.0, 2.0};
     std::vector<std::pair<size_t, size_t>> slices_a = {{0, 2}, {2, 4}, {4, 6}};
@@ -670,7 +938,7 @@ TEST(ChartUpdateTest, update_prunes_step_selections_beyond_the_new_dataset) {
     chart.plot_series({first_manager.expressions()[1]});
     std::set<size_t> all_steps = {0, 1, 2};
     chart.set_selected_steps(all_steps);
-    // arrange — a replacement dataset carrying a single step
+    // arrange
     std::vector<double> abscissa_b = {0.0, 1.0};
     std::vector<double> voltage_b = {3.0, 4.0};
     std::vector<std::pair<size_t, size_t>> slices_b = {{0, 2}};
@@ -679,9 +947,9 @@ TEST(ChartUpdateTest, update_prunes_step_selections_beyond_the_new_dataset) {
     expressions_b.emplace_back(Expression<double>("V(out)", std::move(voltage_b), slices_b, "V"));
     ExpressionManager second_manager(expressions_b, slices_b);
     StepInformation second_information({"time"}, {{}}, {{0.0, 1.0}});
-    // act — re-point the chart at the replacement dataset
+    // act
     chart.update(&second_manager, &second_information, AbscissaScale::LINEAR);
-    // assert — the stale third step was pruned and the series replotted
+    // assert
     const auto& selected = chart.selected_steps();
     EXPECT_EQ(selected.size(), 1u);
     EXPECT_TRUE(selected.contains(0));
@@ -690,7 +958,7 @@ TEST(ChartUpdateTest, update_prunes_step_selections_beyond_the_new_dataset) {
 }
 
 TEST(ChartExtremaTest, vertical_zoom_reset_keeps_a_finite_window_after_all_steps_are_deselected) {
-    // arrange — one plotted series whose every step gets deselected
+    // arrange
     std::vector<double> abscissa_data = {0.0, 1.0, 2.0};
     std::vector<double> voltage_data = {1.0, 2.0, 3.0};
     std::vector<std::pair<size_t, size_t>> step_slices = {{0, 3}};
@@ -702,16 +970,16 @@ TEST(ChartExtremaTest, vertical_zoom_reset_keeps_a_finite_window_after_all_steps
     ChartEngine chart(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
     chart.plot_series({expression_manager.expressions()[1]});
     chart.set_selected_steps({});
-    // act — a later vertical zoom reset must not see the sentinel extrema
+    // act
     chart.reset_zoom_window(false, true);
-    // assert — the ordinate window stays finite and usable
+    // assert
     ASSERT_LT(chart.axes()[0].plot_min_value, chart.axes()[0].plot_max_value);
     EXPECT_TRUE(std::isfinite(chart.axes()[0].plot_min_value));
     EXPECT_TRUE(std::isfinite(chart.axes()[0].plot_max_value));
 }
 
 TEST(ChartRatioTest, descending_log_range_keeps_the_sweep_direction_when_clamped) {
-    // arrange — a descending decade sweep whose lower bound is non positive
+    // arrange
     std::vector<double> abscissa_data = {1.0, 0.5, -1.0};
     std::vector<std::pair<size_t, size_t>> step_slices = {{0, 3}};
     std::vector<AnyExpression> expressions;
@@ -722,8 +990,7 @@ TEST(ChartRatioTest, descending_log_range_keeps_the_sweep_direction_when_clamped
     // act
     const double at_start = chart.ratio_to_abscissa_value(0.0);
     const double at_end = chart.ratio_to_abscissa_value(1.0);
-    // assert — ratio zero maps to the sweep start (the larger bound) and the
-    // non-positive bound is clamped into the log domain on the way
+    // assert
     EXPECT_NEAR(at_start, 1.0, 1e-9);
     EXPECT_NEAR(at_end, 1e-6, 1e-15);
 }

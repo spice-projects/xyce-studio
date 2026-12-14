@@ -9,6 +9,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -21,14 +22,9 @@
 #include "xyce_output_file.h"
 #include "xyce_raw_file.h"
 
-// shared engine for Xyce print output tables (.prn and .csv). The two formats
-// differ only in how lines are split and where step boundaries lie; the column
-// model, complex Re()/Im() pairing, abscissa scale detection and expression
-// assembly are common and live here. All functions are inline: the engine is
-// header-only so both parsers share one definition without a separate object.
+// shared engine for the Xyce print tables, inline so both parsers share one definition
 
-// in-progress column data: rows append directly into the vectors that back the
-// final Expression objects, no temporary copies are kept
+// in-progress column data whose vectors back the final Expression objects
 struct PrintTableColumn
 {
     // variable name
@@ -131,9 +127,7 @@ inline bool print_table_parse_number(std::string_view token, double& out) {
     return true;
 }
 
-// detect a complex column part from a column name: Re(X) returns the base name
-// X with is_real true, Im(X) returns the base name X with is_real false, and
-// any other name returns nullopt
+// detect a Re(X)/Im(X) column part, returning the base name and whether it is real
 inline std::optional<std::pair<std::string_view, bool>> print_table_complex_column_part(std::string_view name) {
     // need at least the wrapping parentheses
     if (name.size() < 4 || name.back() != ')')
@@ -148,15 +142,13 @@ inline std::optional<std::pair<std::string_view, bool>> print_table_complex_colu
     return {};
 }
 
-// build the column descriptors from the header column names: a Re(X)/Im(X) pair
-// becomes a single complex variable X regardless of the order in which the
-// parts appear, the remaining columns become plain double variables, and the
-// abscissa column is excluded from the descriptors
-inline std::vector<PrintTableColumn> print_table_build_columns(const std::vector<std::string>& column_names, size_t abscissa_column) {
+// build the column descriptors, pairing Re(X)/Im(X) parts and skipping the optional abscissa
+inline std::vector<PrintTableColumn> print_table_build_columns_impl(const std::vector<std::string>& column_names, std::optional<size_t> abscissa_column) {
     // track columns consumed by a complex pair
     std::vector<bool> column_consumed(column_names.size(), false);
-    // the abscissa column is handled separately
-    column_consumed[abscissa_column] = true;
+    // the optional abscissa column is handled separately
+    if (abscissa_column.has_value() && *abscissa_column < column_consumed.size())
+        column_consumed[*abscissa_column] = true;
     // return value
     std::vector<PrintTableColumn> columns;
     // loop columns to build the column descriptors
@@ -173,8 +165,8 @@ inline std::vector<PrintTableColumn> print_table_build_columns(const std::vector
             size_t counterpart_column = col_idx;
             // search the counterpart column: the other part of the same complex variable, wherever it appears
             for (size_t other_idx = 0; other_idx < column_names.size(); ++other_idx) {
-                // skip the abscissa column, the current column and consumed columns
-                if (other_idx == abscissa_column || other_idx == col_idx || column_consumed[other_idx])
+                // skip the abscissa, the current column and consumed columns
+                if ((abscissa_column.has_value() && other_idx == *abscissa_column) || other_idx == col_idx || column_consumed[other_idx])
                     continue;
                 // get the other column part
                 auto other_part = print_table_complex_column_part(column_names[other_idx]);
@@ -188,7 +180,7 @@ inline std::vector<PrintTableColumn> print_table_build_columns(const std::vector
             }
             // check if a complex pair was found
             if (counterpart_column != col_idx) {
-                // create the complex column: the real part column feeds the real component and the imaginary part column feeds the imaginary component, regardless of the order in which they appear
+                // create the complex column from the real and imaginary source columns
                 PrintTableColumn column;
                 column.name = part->first;
                 column.unit = print_table_unit_for_type(print_table_detect_variable_type(part->first));
@@ -218,8 +210,14 @@ inline std::vector<PrintTableColumn> print_table_build_columns(const std::vector
     return columns;
 }
 
+// build the column descriptors without excluding an abscissa
+inline std::vector<PrintTableColumn> print_table_build_columns(const std::vector<std::string>& column_names) { return print_table_build_columns_impl(column_names, std::nullopt); }
+
+// build the column descriptors excluding the abscissa column
+inline std::vector<PrintTableColumn> print_table_build_columns(const std::vector<std::string>& column_names, size_t abscissa_column) { return print_table_build_columns_impl(column_names, abscissa_column); }
+
 // detect abscissa scale from a sequence of values
-inline AbscissaScale print_table_detect_abscissa_scale(const std::vector<double>& values) {
+inline AbscissaScale print_table_detect_abscissa_scale(std::span<const double> values) {
     // need at least three points to detect non-linear scale
     if (values.size() < 3) {
         return AbscissaScale::LINEAR;
@@ -256,8 +254,11 @@ inline AbscissaScale print_table_detect_abscissa_scale(const std::vector<double>
     return decade_residual <= octave_residual ? AbscissaScale::DECADE : AbscissaScale::OCTAVE;
 }
 
+// detect abscissa scale from a vector of values
+inline AbscissaScale print_table_detect_abscissa_scale(const std::vector<double>& values) { return print_table_detect_abscissa_scale(std::span<const double>(values)); }
+
 // split a line into whitespace-separated tokens, reusing the token buffer
-inline void print_table_tokenize_whitespace(const std::string& line, std::vector<std::string_view>& tokens) {
+inline void print_table_tokenize_whitespace(std::string_view line, std::vector<std::string_view>& tokens) {
     // reset the buffer
     tokens.clear();
     // scan the line
@@ -278,10 +279,7 @@ inline void print_table_tokenize_whitespace(const std::string& line, std::vector
     }
 }
 
-// split a delimited line into fields on the given delimiter character: a
-// delimiter is only a field separator when it lies outside parentheses and
-// braces, so names such as V(n1,n2) stay a single column; empty fields are
-// kept so column alignment is preserved
+// split a delimited line on the delimiter outside parentheses and braces, keeping empty fields
 inline void print_table_tokenize_delimited(const std::string& line, char delimiter, std::vector<std::string_view>& tokens) {
     // reset the buffer
     tokens.clear();
@@ -311,11 +309,9 @@ inline void print_table_tokenize_delimited(const std::string& line, char delimit
     tokens.emplace_back(line.data() + start, line.size() - start);
 }
 
-// assemble the parsed abscissa, columns and step bookkeeping into a
-// XyceOutputFile: complex columns make the file complex and promote the plain
-// columns to the real component of a complex value; the abscissa stays real
-inline std::shared_ptr<XyceOutputFile> print_table_assemble_output(const std::filesystem::path& filename, std::string title, std::string abscissa_name, std::string abscissa_unit, std::vector<double>& abscissa_values, std::vector<PrintTableColumn>& columns, std::vector<std::pair<size_t, size_t>>& step_slices, std::vector<std::pair<double, double>> value_ranges, std::vector<std::string> step_keys, AbscissaScale abscissa_scale, PlotType plot_type, std::unordered_map<std::string, std::string> metadata) {
-    // a frequency-domain file carries Re(X)/Im(X) column pairs: when at least one pair exists the file holds complex data and every data expression is a complex number, the abscissa stays real
+// assemble the parsed table into an XyceOutputFile, promoting plain columns of a complex file
+inline std::shared_ptr<XyceOutputFile> print_table_assemble_output(const std::filesystem::path& filename, std::string title, std::string abscissa_name, std::string abscissa_unit, std::vector<double>& abscissa_values, std::vector<PrintTableColumn>& columns, std::vector<std::pair<size_t, size_t>>& step_slices, std::vector<std::pair<double, double>> value_ranges, std::vector<std::string> step_keys, AbscissaScale abscissa_scale, PlotType plot_type, std::unordered_map<std::string, std::string> metadata, std::vector<std::vector<double>> step_values = {}) {
+    // a file with at least one Re/Im pair is complex and its data expressions become complex values
     bool is_complex = false;
     // process columns
     for (const PrintTableColumn& column : columns) {
@@ -359,17 +355,22 @@ inline std::shared_ptr<XyceOutputFile> print_table_assemble_output(const std::fi
         // create expression for real column
         expressions.emplace_back(Expression<double>(column.name, std::move(column.values), step_slices, column.unit));
     }
+    // capture the step count before the manager moves the slices
+    const size_t step_count = step_slices.size();
     // create expression manager (constructor takes lvalue references)
     ExpressionManager expression_manager(expressions, step_slices);
-    // build step information
-    std::vector<std::vector<double>> step_values;
-    step_values.reserve(step_keys.size());
-    // append step values
-    for (size_t step = 0; step < step_keys.size(); ++step)
-        step_values.push_back({static_cast<double>(step + 1)});
+    // supply generic step values when the caller carries none
+    if (step_values.size() != step_count) {
+        // reset the supplied values
+        step_values.clear();
+        // reserve one row per step
+        step_values.reserve(step_count);
+        // append the ordinal of each step
+        for (size_t step = 0; step < step_count; ++step)
+            step_values.push_back({static_cast<double>(step + 1)});
+    }
     // create step information instance
     StepInformation step_info(std::move(step_keys), std::move(step_values), std::move(value_ranges));
-    // capture the complex flag for the output file constructor
     // create the output file with no suggested plots (user chooses what to plot)
     return std::make_shared<XyceOutputFile>(filename, std::move(title), is_complex, std::move(step_info), plot_type, abscissa_scale, std::move(expression_manager), nullptr, std::vector<std::vector<std::string>>{}, std::move(metadata));
 }

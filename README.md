@@ -10,7 +10,7 @@ Native desktop UI for the Xyce circuit simulator, shipped as a KiCad plugin (lau
 
 ## Features
 
-- SPICE-style netlist editor with syntax coloring
+- SPICE-style netlist editor with line numbers and syntax coloring
 - Simulation command dialog supporting Transient, AC, DC, Harmonic Balance, Noise, Operating Point, and Linear analyses
 - Interactive charts with expression plotting, zoom, FFT calculations, and parametric step filtering
 - Persistent plugin configuration for the Xyce executable path
