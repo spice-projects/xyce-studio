@@ -2,6 +2,7 @@
 
 #include <charconv>
 #include <cmath>
+#include <iterator>
 #include <system_error>
 
 namespace
@@ -60,7 +61,7 @@ namespace
         // the buffer the conversion writes into
         char buffer[64] = {};
         // convert with the general format, which keeps small values short
-        const std::to_chars_result result = std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::general);
+        const std::to_chars_result result = std::to_chars(buffer, buffer + std::size(buffer), value, std::chars_format::general);
         // fall back to zero if the conversion failed
         if (result.ec != std::errc{}) {
             target += "0";
