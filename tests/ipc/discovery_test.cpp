@@ -31,7 +31,8 @@ TEST(DiscoveryChecks, writes_a_record_named_by_the_process) {
     EXPECT_NE(document.find("\"protocol\":1"), std::string::npos);
     EXPECT_NE(document.find("\"endpoint\":\"http://127.0.0.1:1234\""), std::string::npos);
     EXPECT_NE(document.find("\"token\":\"token\""), std::string::npos);
-    // act: remove the record
+    // act: close the record before removing it, because Windows refuses to remove an open file
+    file.close();
     studio::remove_discovery_record(*path);
     // assert: the process publishes nothing after the shutdown
     EXPECT_FALSE(std::filesystem::exists(*path));
