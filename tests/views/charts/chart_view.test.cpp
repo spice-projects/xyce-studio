@@ -2,19 +2,30 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "albor/commands/command.h"
+#include "albor/core/constraints.h"
 #include "albor/core/paint.h"
+#include "albor/input/input_controller.h"
+#include "albor/layout/column_layout.h"
 #include "albor/render/draw_command.h"
 #include "albor/render/picture_resource.h"
 #include "albor/render/shaped_run.h"
 #include "albor/runtime/binding_engine.h"
+#include "albor/style/theme.h"
 #include "albor/text/text_engine.h"
+#include "albor/widgets/menu.h"
+#include "albor/widgets/menu_item.h"
+#include "albor/window/popup_host.h"
+#include "albor/window/window_handle.h"
 #include "charts/chart_palette.h"
 #include "views/charts/chart_view.h"
 
@@ -46,6 +57,100 @@ namespace
         }
 
         [[nodiscard]] bool ready() const override { return true; }
+    };
+
+    // the popup host double, which records the surfaces a control opens and releases
+    class RecordingPopupHost final : public albor::PopupHost
+    {
+    public:
+        // install the host as the process wide popup host while the double lives
+        RecordingPopupHost() :
+            m_previous(albor::window_popup_host()) {
+            albor::set_window_popup_host(this);
+        }
+
+        // restore the previous popup host when the double leaves
+        ~RecordingPopupHost() override { albor::set_window_popup_host(m_previous); }
+
+        RecordingPopupHost(const RecordingPopupHost&) = delete;
+
+        RecordingPopupHost& operator=(const RecordingPopupHost&) = delete;
+
+        [[nodiscard]] albor::WindowHandle open_popup(const albor::UiNode&, const albor::Rect, const albor::Size, albor::PopupRootBuilder, const albor::Color, std::function<void()>) override {
+            // a popup requested without an inset still counts as one opening
+            opens++;
+            // the surface is named by a unique handle the caller may release
+            return albor::WindowHandle::from_id(m_next_handle++);
+        }
+
+        [[nodiscard]] albor::WindowHandle open_popup_with_inset(const albor::UiNode& anchor_node, const albor::Rect anchor_bounds, const albor::Size surface_size, albor::PopupRootBuilder root_builder, const albor::Color clear, std::function<void()> closed, const float inset) override {
+            // the request records everything the control asked the native surface for
+            opens++;
+            anchor = &anchor_node;
+            anchor_rect = anchor_bounds;
+            size = surface_size;
+            background = clear;
+            builder = std::move(root_builder);
+            on_closed = std::move(closed);
+            content_inset = inset;
+            // the surface is named by a unique handle the caller may release
+            return albor::WindowHandle::from_id(m_next_handle++);
+        }
+
+        void close_popup(albor::WindowHandle) override {
+            // a hide keeps the surface alive, which the owner releases later
+            closes++;
+        }
+
+        void show_popup(albor::WindowHandle) override {
+            // a reuse through show is what the fresh surface contract forbids
+            shows++;
+        }
+
+        void destroy_popup(albor::WindowHandle) override {
+            // a destruction releases the surface and its tree
+            destroys++;
+        }
+
+        // the anchor the last opening named
+        const albor::UiNode* anchor = nullptr;
+
+        // the trigger rectangle the last opening named
+        albor::Rect anchor_rect{};
+
+        // the surface extent the last opening named
+        albor::Size size{};
+
+        // the clear colour the last opening named
+        albor::Color background{};
+
+        // the tree builder the last opening received
+        albor::PopupRootBuilder builder;
+
+        // the dismissal work the last opening installed
+        std::function<void()> on_closed;
+
+        // the cast margin the last opening requested
+        float content_inset = 0.0f;
+
+        // how many openings arrived
+        std::size_t opens = 0;
+
+        // how many hides arrived
+        std::size_t closes = 0;
+
+        // how many shows arrived
+        std::size_t shows = 0;
+
+        // how many destructions arrived
+        std::size_t destroys = 0;
+
+    private:
+        // the host installed before this double took the slot
+        albor::PopupHost* m_previous = nullptr;
+
+        // the next surface identifier the double hands out
+        std::uint64_t m_next_handle = 1000;
     };
 } // namespace
 
@@ -1027,11 +1132,11 @@ TEST(StudioChartViewChecks, the_semantic_node_offers_move_actions_inside_the_sta
     view.arrange(albor::Rect::from_origin_size(albor::Point{.x = 0.0f, .y = 0.0f}, albor::Size{.width = 400.0f, .height = 300.0f}));
     // act: read the semantic node
     const albor::SemanticNode node = view.semantic_node();
-    // assert: only the moves with room in that direction are offered
-    EXPECT_FALSE(node.has_action("chart-0-move-chart-up"));
+    // assert: both moves stay reachable at every position of the stack
+    EXPECT_TRUE(node.has_action("chart-0-move-chart-up"));
     EXPECT_TRUE(node.has_action("chart-0-move-chart-down"));
     EXPECT_TRUE(node.has_action("chart-1-move-chart-up"));
-    EXPECT_FALSE(node.has_action("chart-1-move-chart-down"));
+    EXPECT_TRUE(node.has_action("chart-1-move-chart-down"));
 }
 
 TEST(StudioChartViewChecks, the_step_tool_action_follows_the_dataset_steps) {
@@ -1161,15 +1266,29 @@ TEST(StudioChartViewChecks, a_cartesian_chart_offers_a_new_window_command) {
     frame.frame_w = 400.0f;
     frame.frame_h = 300.0f;
     view.set_frames({frame});
-    // act: read the rows the context menu presents
-    const std::vector<studio::ChartContextMenuEntry> entries = view.context_menu_entries(0);
+    // act: build the context menu the popup presents
+    const std::unique_ptr<albor::Menu> menu = view.build_context_menu(engine, text, 0);
+    // find the new window row the top level ends with
+    albor::MenuItem* new_window = nullptr;
+    for (const auto& child : menu->children()) {
+        // only rows carry labels and commands
+        auto* item = dynamic_cast<albor::MenuItem*>(child.get());
+        // a separator or submenu container is not a row
+        if (item == nullptr)
+            continue;
+        // the new window row carries its stable identity
+        if (item->identity().explicit_id == "chart_menu_new_window")
+            new_window = item;
+    }
     // assert: the last row opens the dataset in a window of its own
-    ASSERT_FALSE(entries.empty());
-    EXPECT_EQ(entries.back().label, "New Window");
-    EXPECT_EQ(entries.back().command, studio::ChartCommand::NewWindow);
+    ASSERT_NE(new_window, nullptr);
+    EXPECT_EQ(new_window->label(), "New Window");
+    ASSERT_NE(new_window->command(), nullptr);
+    EXPECT_EQ(new_window->command()->explicit_id(), "chart.new_window");
+    EXPECT_EQ(menu->children().back().get(), static_cast<albor::UiNode*>(new_window));
     // assert: a separator groups the window command away from the chart stack
-    ASSERT_GE(entries.size(), 2U);
-    EXPECT_TRUE(entries[entries.size() - 2].separator);
+    ASSERT_GE(menu->child_count(), 2U);
+    EXPECT_NE(dynamic_cast<albor::MenuSeparator*>(menu->child_at(menu->child_count() - 2)), nullptr);
     // the command the automation runs for the same chart
     studio::ChartCommand invoked = studio::ChartCommand::ZoomToFit;
     std::size_t invoked_index = 99;
@@ -1197,14 +1316,524 @@ TEST(StudioChartViewChecks, a_smith_chart_offers_no_new_window_command) {
     frame.frame_h = 300.0f;
     frame.smith = true;
     view.set_frames({frame});
-    // act: read the rows the context menu presents
-    const std::vector<studio::ChartContextMenuEntry> entries = view.context_menu_entries(0);
+    // act: build the context menu the popup presents
+    const std::unique_ptr<albor::Menu> menu = view.build_context_menu(engine, text, 0);
+    // scan the top level rows for the groups a smith chart keeps or omits
+    bool has_new_window = false;
+    bool has_zoom = false;
+    bool has_submenu = false;
+    bool has_add_remove = false;
+    for (const auto& child : menu->children()) {
+        // only rows carry labels and commands
+        const auto* item = dynamic_cast<const albor::MenuItem*>(child.get());
+        // a separator or submenu container is not a row
+        if (item == nullptr)
+            continue;
+        // the stable row identity names the group each row belongs to
+        const std::string& id = item->identity().explicit_id;
+        // the cartesian groups stay absent on the fixed plane
+        has_new_window = has_new_window || id == "chart_menu_new_window";
+        has_zoom = has_zoom || id == "chart_menu_zoom_to_fit";
+        has_submenu = has_submenu || item->has_submenu();
+        // the plot dialog applies to both chart kinds
+        has_add_remove = has_add_remove || id == "chart_menu_add_remove_plots";
+    }
     // assert: the smith plane keeps the plot commands only
-    const auto new_window = std::find_if(entries.begin(), entries.end(), [](const studio::ChartContextMenuEntry& entry) { return entry.command == studio::ChartCommand::NewWindow; });
-    EXPECT_EQ(new_window, entries.end());
+    EXPECT_FALSE(has_new_window);
+    EXPECT_FALSE(has_zoom);
+    EXPECT_FALSE(has_submenu);
+    EXPECT_TRUE(has_add_remove);
     // assert: the plot dialog still applies to the fixed plane
-    const auto add_remove = std::find_if(entries.begin(), entries.end(), [](const studio::ChartContextMenuEntry& entry) { return entry.command == studio::ChartCommand::AddRemovePlots; });
-    EXPECT_NE(add_remove, entries.end());
+    EXPECT_TRUE(view.semantic_node().has_action("chart-0-add-remove-plots"));
     // assert: the automation exposes no window action for the fixed plane
     EXPECT_FALSE(view.semantic_node().has_action("chart-0-new-window"));
+}
+
+TEST(StudioChartViewChecks, the_chart_menu_rows_bind_commands_and_accelerators) {
+    // arrange: a view over one cartesian chart
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    studio::ChartView view(&engine, &text);
+    view.arrange(albor::Rect::from_origin_size(albor::Point{.x = 0.0f, .y = 0.0f}, albor::Size{.width = 400.0f, .height = 300.0f}));
+    ChartFrame frame;
+    frame.frame_w = 400.0f;
+    frame.frame_h = 300.0f;
+    frame.plot_x = 50.0f;
+    frame.plot_y = 20.0f;
+    frame.plot_w = 300.0f;
+    frame.plot_h = 240.0f;
+    view.set_frames({frame});
+    // act: build the context menu for the chart
+    const std::unique_ptr<albor::Menu> menu = view.build_context_menu(engine, text, 0);
+    // find the accelerated rows and the two availability rows
+    albor::MenuItem* zoom = nullptr;
+    albor::MenuItem* autorange = nullptr;
+    albor::MenuItem* abscissa = nullptr;
+    albor::MenuItem* fft = nullptr;
+    albor::MenuItem* step = nullptr;
+    for (const auto& child : menu->children()) {
+        // only rows carry labels and commands
+        auto* item = dynamic_cast<albor::MenuItem*>(child.get());
+        // a separator or submenu container is not a row
+        if (item == nullptr)
+            continue;
+        // the stable row identity selects the row the test inspects
+        const std::string& id = item->identity().explicit_id;
+        // each row is recorded under the identity the automation addresses
+        if (id == "chart_menu_zoom_to_fit")
+            zoom = item;
+        else if (id == "chart_menu_autorange")
+            autorange = item;
+        else if (id == "chart_menu_zoom_abscissa_extent")
+            abscissa = item;
+        else if (id == "chart_menu_calculate_fft")
+            fft = item;
+        else if (id == "chart_menu_step_tool")
+            step = item;
+    }
+    // assert: the zoom rows carry their commands, labels and table-sourced accelerators
+    ASSERT_NE(zoom, nullptr);
+    ASSERT_NE(zoom->command(), nullptr);
+    EXPECT_EQ(zoom->label(), "Zoom to Fit");
+    EXPECT_EQ(zoom->command()->explicit_id(), "chart.zoom_to_fit");
+    EXPECT_EQ(zoom->shortcut_text(), "Cmd+1");
+    ASSERT_NE(autorange, nullptr);
+    ASSERT_NE(autorange->command(), nullptr);
+    EXPECT_EQ(autorange->shortcut_text(), "Cmd+2");
+    ASSERT_NE(abscissa, nullptr);
+    ASSERT_NE(abscissa->command(), nullptr);
+    EXPECT_EQ(abscissa->shortcut_text(), "Cmd+0");
+    // assert: the unavailable commands stay in the shared set while their rows hide
+    ASSERT_NE(fft, nullptr);
+    ASSERT_NE(fft->command(), nullptr);
+    EXPECT_EQ(fft->command()->explicit_id(), "chart.calculate_fft");
+    EXPECT_FALSE(fft->visible());
+    ASSERT_NE(step, nullptr);
+    ASSERT_NE(step->command(), nullptr);
+    EXPECT_EQ(step->command()->explicit_id(), "chart.step_tool");
+    EXPECT_FALSE(step->visible());
+    // act: the presenter reports the availability of both commands
+    view.set_fft_available(true);
+    view.set_step_tool_available(true);
+    // assert: the shared commands become visible and the bound rows follow
+    EXPECT_TRUE(fft->visible());
+    EXPECT_TRUE(step->visible());
+    // act: the presenter withdraws the FFT availability again
+    view.set_fft_available(false);
+    // assert: the hidden command hides its row without leaving the shared command set
+    EXPECT_FALSE(fft->visible());
+    EXPECT_FALSE(fft->command()->state().visible);
+}
+
+TEST(StudioChartViewChecks, the_chart_menu_keeps_move_rows_disabled_at_stack_edges) {
+    // arrange: a view over a single cartesian chart with a command sink
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    studio::ChartView view(&engine, &text);
+    view.arrange(albor::Rect::from_origin_size(albor::Point{.x = 0.0f, .y = 0.0f}, albor::Size{.width = 400.0f, .height = 300.0f}));
+    ChartFrame frame;
+    frame.frame_w = 400.0f;
+    frame.frame_h = 300.0f;
+    frame.plot_x = 50.0f;
+    frame.plot_y = 20.0f;
+    frame.plot_w = 300.0f;
+    frame.plot_h = 240.0f;
+    view.set_frames({frame});
+    int commands = 0;
+    view.set_on_chart_command([&commands](studio::ChartCommand, std::size_t) {
+        // the sink counts every command that reaches the presenter path
+        commands++;
+    });
+    // act: build the context menu for the only chart
+    const std::unique_ptr<albor::Menu> menu = view.build_context_menu(engine, text, 0);
+    // find the chart submenu row
+    albor::MenuItem* chart_row = nullptr;
+    for (const auto& child : menu->children()) {
+        // only rows carry submenus at the top level
+        auto* item = dynamic_cast<albor::MenuItem*>(child.get());
+        // the chart stack row is the one that opens the nested menu
+        if (item != nullptr && item->identity().explicit_id == "chart_menu_chart")
+            chart_row = item;
+    }
+    ASSERT_NE(chart_row, nullptr);
+    ASSERT_NE(chart_row->submenu(), nullptr);
+    // find both move rows inside the chart submenu
+    albor::MenuItem* move_up = nullptr;
+    albor::MenuItem* move_down = nullptr;
+    for (const auto& child : chart_row->submenu()->children()) {
+        // only rows carry commands inside the stack submenu
+        auto* item = dynamic_cast<albor::MenuItem*>(child.get());
+        // the move rows stay in place at every stack edge
+        if (item != nullptr && item->identity().explicit_id == "chart_menu_move_chart_up")
+            move_up = item;
+        if (item != nullptr && item->identity().explicit_id == "chart_menu_move_chart_down")
+            move_down = item;
+    }
+    // assert: both move rows stay visible and disabled on a single chart
+    ASSERT_NE(move_up, nullptr);
+    ASSERT_NE(move_down, nullptr);
+    EXPECT_TRUE(move_up->visible());
+    EXPECT_TRUE(move_down->visible());
+    EXPECT_TRUE(move_up->disabled());
+    EXPECT_TRUE(move_down->disabled());
+    // assert: the command state refuses the activation and the presenter sink never runs
+    EXPECT_FALSE(move_up->semantic_node().invoke("activate"));
+    EXPECT_FALSE(move_down->semantic_node().invoke("activate"));
+    EXPECT_EQ(commands, 0);
+    // act: the panel receives a second chart while the same menu targets the first one
+    view.set_frames({frame, frame});
+    // assert: the live rows follow the command state of the first chart
+    EXPECT_TRUE(move_up->disabled());
+    EXPECT_FALSE(move_down->disabled());
+    // act: a later menu opens over the last chart
+    const std::unique_ptr<albor::Menu> last = view.build_context_menu(engine, text, 1);
+    ASSERT_NE(last, nullptr);
+    // assert: the shared command state disables the move down on the last chart
+    EXPECT_FALSE(move_up->disabled());
+    EXPECT_TRUE(move_down->disabled());
+    // act: the stack shrinks below the target the menu last named
+    view.set_frames({frame});
+    // assert: the target clamps to the remaining chart and both moves disable at the edges
+    EXPECT_TRUE(move_up->disabled());
+    EXPECT_TRUE(move_down->disabled());
+}
+
+TEST(StudioChartViewChecks, the_chart_menu_skips_disabled_move_rows_in_traversal_and_hits) {
+    // arrange: a view over one cartesian chart
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    studio::ChartView view(&engine, &text);
+    view.arrange(albor::Rect::from_origin_size(albor::Point{.x = 0.0f, .y = 0.0f}, albor::Size{.width = 400.0f, .height = 300.0f}));
+    ChartFrame frame;
+    frame.frame_w = 400.0f;
+    frame.frame_h = 300.0f;
+    view.set_frames({frame});
+    // arrange: the menu sits inside a wider root, which is the cascade's space
+    albor::ColumnLayout root;
+    auto menu = view.build_context_menu(engine, text, 0);
+    albor::Menu* menu_ptr = menu.get();
+    root.add_child(std::move(menu));
+    root.arrange(albor::Rect::from_origin_size(albor::Point{.x = 0.0f, .y = 0.0f}, albor::Size{.width = 300.0f, .height = 200.0f}));
+    albor::Size measured{};
+    menu_ptr->measure(albor::SizeConstraints::unconstrained(), measured);
+    menu_ptr->arrange(albor::Rect::from_origin_size(albor::Point{.x = 10.0f, .y = 10.0f}, albor::Size{.width = 120.0f, .height = 160.0f}));
+    // find the chart stack submenu row
+    albor::MenuItem* chart_row = nullptr;
+    for (const auto& child : menu_ptr->children()) {
+        // only rows carry submenus at the top level
+        auto* item = dynamic_cast<albor::MenuItem*>(child.get());
+        // the chart stack row is the one that opens the nested menu
+        if (item != nullptr && item->identity().explicit_id == "chart_menu_chart")
+            chart_row = item;
+    }
+    ASSERT_NE(chart_row, nullptr);
+    ASSERT_NE(chart_row->submenu(), nullptr);
+    // act: open the chart submenu which the row owns
+    chart_row->open_submenu();
+    // find the enabled and disabled rows inside the chart submenu
+    albor::MenuItem* add_chart = nullptr;
+    albor::MenuItem* move_up = nullptr;
+    albor::MenuItem* move_down = nullptr;
+    albor::MenuItem* delete_chart = nullptr;
+    for (const auto& child : chart_row->submenu()->children()) {
+        // only rows carry commands inside the stack submenu
+        auto* item = dynamic_cast<albor::MenuItem*>(child.get());
+        // each row is recorded under the identity the automation addresses
+        if (item == nullptr)
+            continue;
+        const std::string& id = item->identity().explicit_id;
+        if (id == "chart_menu_add_chart")
+            add_chart = item;
+        else if (id == "chart_menu_move_chart_up")
+            move_up = item;
+        else if (id == "chart_menu_move_chart_down")
+            move_down = item;
+        else if (id == "chart_menu_delete_chart")
+            delete_chart = item;
+    }
+    ASSERT_NE(add_chart, nullptr);
+    ASSERT_NE(move_up, nullptr);
+    ASSERT_NE(move_down, nullptr);
+    ASSERT_NE(delete_chart, nullptr);
+    // assert: the disabled move rows reject the pointer while the enabled rows accept it
+    const albor::Point move_up_center{.x = move_up->bounds().x + move_up->bounds().width * 0.5f, .y = move_up->bounds().y + move_up->bounds().height * 0.5f};
+    const albor::Point move_down_center{.x = move_down->bounds().x + move_down->bounds().width * 0.5f, .y = move_down->bounds().y + move_down->bounds().height * 0.5f};
+    const albor::Point add_chart_center{.x = add_chart->bounds().x + add_chart->bounds().width * 0.5f, .y = add_chart->bounds().y + add_chart->bounds().height * 0.5f};
+    const albor::Point delete_chart_center{.x = delete_chart->bounds().x + delete_chart->bounds().width * 0.5f, .y = delete_chart->bounds().y + delete_chart->bounds().height * 0.5f};
+    EXPECT_FALSE(move_up->hit_test(move_up_center));
+    EXPECT_FALSE(move_down->hit_test(move_down_center));
+    EXPECT_TRUE(add_chart->hit_test(add_chart_center));
+    EXPECT_TRUE(delete_chart->hit_test(delete_chart_center));
+    // assert: the submenu opens on its first enabled row
+    EXPECT_TRUE(chart_row->expanded());
+    EXPECT_TRUE(add_chart->focused());
+    // act: the down arrow walks to the next enabled row
+    albor::Event down{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown};
+    menu_ptr->dispatch_event(down);
+    // assert: the disabled move rows are skipped and the delete row takes the focus
+    EXPECT_TRUE(down.handled);
+    EXPECT_TRUE(delete_chart->focused());
+    EXPECT_FALSE(move_up->focused());
+    EXPECT_FALSE(move_down->focused());
+    // act: the up arrow walks back to the first enabled row
+    albor::Event up{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowUp};
+    menu_ptr->dispatch_event(up);
+    // assert: the disabled move rows are skipped again and the add row takes the focus
+    EXPECT_TRUE(up.handled);
+    EXPECT_TRUE(add_chart->focused());
+    EXPECT_FALSE(move_up->focused());
+    EXPECT_FALSE(move_down->focused());
+}
+
+TEST(StudioChartViewChecks, the_chart_stack_submenu_carries_stable_ids_and_command_state) {
+    // arrange: a view over two cartesian charts
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    studio::ChartView view(&engine, &text);
+    view.arrange(albor::Rect::from_origin_size(albor::Point{.x = 0.0f, .y = 0.0f}, albor::Size{.width = 400.0f, .height = 300.0f}));
+    ChartFrame frame;
+    frame.frame_w = 400.0f;
+    frame.frame_h = 150.0f;
+    frame.plot_x = 50.0f;
+    frame.plot_y = 10.0f;
+    frame.plot_w = 300.0f;
+    frame.plot_h = 120.0f;
+    view.set_frames({frame, frame});
+    // act: build the context menu for the first chart
+    const std::unique_ptr<albor::Menu> menu = view.build_context_menu(engine, text, 0);
+    // find the chart stack submenu row
+    albor::MenuItem* chart_row = nullptr;
+    for (const auto& child : menu->children()) {
+        // a submenu row carries the branch
+        auto* item = dynamic_cast<albor::MenuItem*>(child.get());
+        // the chart stack branch owns the stable row id
+        if (item != nullptr && item->identity().explicit_id == "chart_menu_chart")
+            chart_row = item;
+    }
+    // assert: the chart branch opens the nested submenu the framework places
+    ASSERT_NE(chart_row, nullptr);
+    EXPECT_EQ(chart_row->label(), "Chart");
+    ASSERT_NE(chart_row->submenu(), nullptr);
+    EXPECT_EQ(chart_row->submenu()->identity().explicit_id, "chart_menu_chart_menu");
+    // find the child rows the chart branch presents
+    albor::MenuItem* add_chart = nullptr;
+    albor::MenuItem* move_up = nullptr;
+    albor::MenuItem* move_down = nullptr;
+    albor::MenuItem* delete_chart = nullptr;
+    for (const auto& child : chart_row->submenu()->children()) {
+        // only rows carry the stack commands
+        auto* item = dynamic_cast<albor::MenuItem*>(child.get());
+        // the stable id names each row the menu exposes
+        if (item == nullptr)
+            continue;
+        // each row is recorded under the identity the automation addresses
+        const std::string& id = item->identity().explicit_id;
+        if (id == "chart_menu_add_chart")
+            add_chart = item;
+        else if (id == "chart_menu_move_chart_up")
+            move_up = item;
+        else if (id == "chart_menu_move_chart_down")
+            move_down = item;
+        else if (id == "chart_menu_delete_chart")
+            delete_chart = item;
+    }
+    // assert: every stack row carries its stable id, label and bound command
+    ASSERT_NE(add_chart, nullptr);
+    ASSERT_NE(add_chart->command(), nullptr);
+    EXPECT_EQ(add_chart->label(), "Add Chart");
+    EXPECT_EQ(add_chart->command()->explicit_id(), "chart.add_chart");
+    ASSERT_NE(move_up, nullptr);
+    ASSERT_NE(move_up->command(), nullptr);
+    EXPECT_EQ(move_up->label(), "Move Chart Up");
+    EXPECT_EQ(move_up->command()->explicit_id(), "chart.move_chart_up");
+    ASSERT_NE(move_down, nullptr);
+    ASSERT_NE(move_down->command(), nullptr);
+    EXPECT_EQ(move_down->label(), "Move Chart Down");
+    EXPECT_EQ(move_down->command()->explicit_id(), "chart.move_chart_down");
+    ASSERT_NE(delete_chart, nullptr);
+    ASSERT_NE(delete_chart->command(), nullptr);
+    EXPECT_EQ(delete_chart->label(), "Delete Chart");
+    EXPECT_EQ(delete_chart->command()->explicit_id(), "chart.delete_chart");
+    // assert: the command state enables the applicable moves for the first chart
+    EXPECT_TRUE(move_up->disabled());
+    EXPECT_FALSE(move_down->disabled());
+    EXPECT_FALSE(add_chart->disabled());
+    EXPECT_FALSE(delete_chart->disabled());
+}
+
+TEST(StudioChartViewChecks, the_chart_menu_card_resolves_from_the_installed_theme) {
+    // arrange: a themed view over one cartesian chart
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    studio::ChartView view(&engine, &text);
+    albor::Theme theme;
+    theme.set_panel_background(albor::Color::rgb(0.2f, 0.3f, 0.4f));
+    theme.set_panel_radius(9.0f);
+    theme.set_panel_border_width(2.0f);
+    theme.set_panel_border(albor::Color::rgb(0.4f, 0.5f, 0.6f));
+    const albor::Shadow cast{albor::Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), albor::Point{.x = 0.0f, .y = 3.0f}, 7.0f};
+    theme.set_panel_shadow(cast);
+    view.set_theme(&theme);
+    view.arrange(albor::Rect::from_origin_size(albor::Point{.x = 0.0f, .y = 0.0f}, albor::Size{.width = 400.0f, .height = 300.0f}));
+    ChartFrame frame;
+    frame.frame_w = 400.0f;
+    frame.frame_h = 300.0f;
+    view.set_frames({frame});
+    // act: build the context menu over the installed theme
+    const std::unique_ptr<albor::Menu> menu = view.build_context_menu(engine, text, 0);
+    // assert: every card token resolves from the theme rather than an authored plate
+    EXPECT_EQ(menu->theme(), &theme);
+    EXPECT_EQ(menu->background(), albor::Color::rgb(0.2f, 0.3f, 0.4f));
+    EXPECT_FLOAT_EQ(menu->corner_radius(), 9.0f);
+    EXPECT_FLOAT_EQ(menu->border_width(), 2.0f);
+    EXPECT_EQ(menu->border_color(), albor::Color::rgb(0.4f, 0.5f, 0.6f));
+    EXPECT_EQ(menu->shadow(), cast);
+    EXPECT_FLOAT_EQ(menu->shadow_reach(), cast.reach());
+    // act: the theme changes its panel face after the menu was built
+    theme.set_panel_background(albor::Color::rgb(0.5f, 0.6f, 0.7f));
+    // assert: the card follows the theme, which proves no authored face replaced it
+    EXPECT_EQ(menu->background(), albor::Color::rgb(0.5f, 0.6f, 0.7f));
+}
+
+TEST(StudioChartViewChecks, a_shortcut_table_command_reaches_the_presenter_path) {
+    // arrange: a view over two cartesian charts with a command sink
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    studio::ChartView view(&engine, &text);
+    view.arrange(albor::Rect::from_origin_size(albor::Point{.x = 0.0f, .y = 0.0f}, albor::Size{.width = 400.0f, .height = 300.0f}));
+    ChartFrame frame;
+    frame.frame_w = 400.0f;
+    frame.frame_h = 150.0f;
+    view.set_frames({frame, frame});
+    studio::ChartCommand invoked = studio::ChartCommand::DeleteChart;
+    std::size_t invoked_index = 99;
+    int calls = 0;
+    view.set_on_chart_command([&](const studio::ChartCommand command, const std::size_t index) {
+        // the sink records the command and the chart index the presenter would receive
+        invoked = command;
+        invoked_index = index;
+        calls++;
+    });
+    // act: build the menu for the second chart and bind its zoom row
+    const std::unique_ptr<albor::Menu> menu = view.build_context_menu(engine, text, 1);
+    albor::MenuItem* zoom = nullptr;
+    for (const auto& child : menu->children()) {
+        // only rows carry labels and commands
+        auto* item = dynamic_cast<albor::MenuItem*>(child.get());
+        // the accelerated zoom row is the one the test drives
+        if (item != nullptr && item->identity().explicit_id == "chart_menu_zoom_to_fit")
+            zoom = item;
+    }
+    ASSERT_NE(zoom, nullptr);
+    ASSERT_NE(zoom->command(), nullptr);
+    EXPECT_EQ(zoom->shortcut_text(), "Cmd+1");
+    // act: the semantic activation of the row runs its command on the targeted chart
+    EXPECT_TRUE(zoom->semantic_node().invoke("activate"));
+    // assert: the row route reaches the presenter path with the targeted chart
+    EXPECT_EQ(invoked, studio::ChartCommand::ZoomToFit);
+    EXPECT_EQ(invoked_index, 1U);
+    EXPECT_EQ(calls, 1);
+    // act: the command itself is the shortcut route the table binds
+    EXPECT_EQ(zoom->command()->invoke(), albor::InvocationOutcome::Invoked);
+    // assert: the shortcut route reaches the same presenter path
+    EXPECT_EQ(invoked, studio::ChartCommand::ZoomToFit);
+    EXPECT_EQ(invoked_index, 1U);
+    EXPECT_EQ(calls, 2);
+}
+
+TEST(StudioChartViewChecks, a_chart_shortcut_routes_through_the_window_registry) {
+    // arrange: a view in a tree whose input controller borrows the chart registry
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    auto root = std::make_unique<albor::ColumnLayout>();
+    auto charts = std::make_unique<studio::ChartView>(&engine, &text);
+    studio::ChartView* view = charts.get();
+    root->add_child(std::move(charts));
+    ChartFrame frame;
+    frame.frame_w = 400.0f;
+    frame.frame_h = 300.0f;
+    frame.plot_x = 50.0f;
+    frame.plot_y = 20.0f;
+    frame.plot_w = 300.0f;
+    frame.plot_h = 240.0f;
+    view->set_frames({frame});
+    albor::Size measured{};
+    root->measure(albor::SizeConstraints::unconstrained(), measured);
+    root->arrange(albor::Rect::from_origin_size(albor::Point{.x = 0.0f, .y = 0.0f}, albor::Size{.width = 400.0f, .height = 300.0f}));
+    studio::ChartCommand invoked = studio::ChartCommand::DeleteChart;
+    std::size_t invoked_index = 99;
+    int calls = 0;
+    view->set_on_chart_command([&](const studio::ChartCommand command, const std::size_t index) {
+        // the sink records the command the accelerator routed
+        invoked = command;
+        invoked_index = index;
+        calls++;
+    });
+    albor::InputController input;
+    input.attach(*root);
+    input.set_command_registry(&view->command_registry());
+    // act: the primary accelerator arrives at the window, not at a menu row
+    albor::Event key{.kind = albor::EventKind::KeyDown, .key = albor::Key::One, .modifiers = albor::Modifiers{.command = true}};
+    input.deliver(key);
+    // assert: the controller claimed the accelerator and the command reached the presenter for the chart
+    EXPECT_EQ(input.shortcut_invocations(), 1U);
+    EXPECT_EQ(invoked, studio::ChartCommand::ZoomToFit);
+    EXPECT_EQ(invoked_index, 0U);
+    EXPECT_EQ(calls, 1);
+    // assert: the registry exposes the same accelerator a menu row displays
+    EXPECT_NE(view->command_registry().find_shortcut(albor::Shortcut{.key = albor::Key::One, .modifiers = albor::Modifiers{.command = true}}), nullptr);
+}
+
+TEST(StudioChartViewChecks, the_chart_menu_opens_a_fresh_popup_with_the_card_cast_inset) {
+    // arrange: a themed view over one cartesian chart and a recording popup host
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    RecordingPopupHost host;
+    auto view = std::make_unique<studio::ChartView>(&engine, &text);
+    albor::Theme theme;
+    theme.set_panel_background(albor::Color::rgb(0.2f, 0.3f, 0.4f));
+    const albor::Shadow cast{albor::Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), albor::Point{.x = 0.0f, .y = 3.0f}, 7.0f};
+    theme.set_panel_shadow(cast);
+    view->set_theme(&theme);
+    view->arrange(albor::Rect::from_origin_size(albor::Point{.x = 10.0f, .y = 20.0f}, albor::Size{.width = 400.0f, .height = 300.0f}));
+    ChartFrame frame;
+    frame.frame_w = 400.0f;
+    frame.frame_h = 300.0f;
+    frame.plot_x = 50.0f;
+    frame.plot_y = 20.0f;
+    frame.plot_w = 300.0f;
+    frame.plot_h = 240.0f;
+    view->set_frames({frame});
+    // act: ask the panel for the context menu at an owner window point
+    ASSERT_TRUE(view->request_context_menu(albor::Point{.x = 110.0f, .y = 100.0f}));
+    // assert: one popup opened through the cast inset path at a 1x1 anchor in owner space
+    EXPECT_EQ(host.opens, 1U);
+    EXPECT_EQ(host.anchor, view.get());
+    EXPECT_FLOAT_EQ(host.anchor_rect.x, 110.0f);
+    EXPECT_FLOAT_EQ(host.anchor_rect.y, 100.0f);
+    EXPECT_FLOAT_EQ(host.anchor_rect.width, 1.0f);
+    EXPECT_FLOAT_EQ(host.anchor_rect.height, 1.0f);
+    EXPECT_FLOAT_EQ(host.content_inset, cast.reach());
+    EXPECT_EQ(host.background, albor::Color::rgb(0.2f, 0.3f, 0.4f));
+    ASSERT_TRUE(static_cast<bool>(host.builder));
+    // act: build the popup tree the host would present
+    std::unique_ptr<albor::UiNode> tree = host.builder(engine, text);
+    // assert: the popup menu is the card the popup presents and keeps its stable identity
+    auto* card = dynamic_cast<albor::Menu*>(tree.get());
+    ASSERT_NE(card, nullptr);
+    EXPECT_EQ(card->theme(), &theme);
+    EXPECT_EQ(card->identity().explicit_id, "chart_menu");
+    // act: a second request replaces the surface with a fresh popup
+    ASSERT_TRUE(view->request_context_menu(albor::Point{.x = 210.0f, .y = 100.0f}));
+    // assert: the first surface was destroyed and a fresh one opened without reusing a show
+    EXPECT_EQ(host.opens, 2U);
+    EXPECT_EQ(host.destroys, 1U);
+    EXPECT_EQ(host.shows, 0U);
+    EXPECT_FLOAT_EQ(host.anchor_rect.x, 210.0f);
+    // step: release the popup tree before the view destroys its shared commands
+    tree.reset();
+    // step: destroy the view, which releases the popup it owns
+    view.reset();
+    // assert: the view destruction released the live popup surface
+    EXPECT_EQ(host.destroys, 2U);
 }

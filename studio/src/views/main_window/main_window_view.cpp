@@ -248,6 +248,8 @@ bool studio::MainWindowView::create() {
             auto charts = std::make_unique<ChartView>(&stage->binding_engine(), &stage->text_engine(), &m_app->timers());
             // remember the view so the presenter can feed it
             m_chart_view = charts.get();
+            // the chart accelerators belong to this window, which routes them through its own registry
+            stage->set_command_registry(&charts->command_registry());
             host->add_child(std::move(charts));
             host->invalidate_layout();
         }

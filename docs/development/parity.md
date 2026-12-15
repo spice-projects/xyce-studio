@@ -55,7 +55,7 @@ Verdicts used below:
 | Options packages (analysis and global) | yes | yes | matches |
 | PCE, sensitivity, `.MEASURE`, `.IC`, print companions | yes | yes | matches |
 | Charts: line, Smith, zoom drag, hover, steps, reorder | yes | yes | matches (hover proven by unit tests) |
-| Chart context menu (fit, autorange, extent, plots, FFT, steps, stack, new window) | yes | yes | matches (step tool now also on Smith) |
+| Chart context menu (fit, autorange, extent, plots, FFT, steps, nested chart submenu, new window; accelerators, disabled boundary moves) | yes | yes | matches (step tool now also on Smith) |
 | Fourier results table | yes | yes | matches |
 | Simulation output panel | log, severity badges, first-warning jump | log, severity badges | accepted (see 4.2) |
 | Netlist editing, dirty state, save, save-as | yes | yes | matches |

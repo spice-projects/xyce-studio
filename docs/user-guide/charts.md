@@ -74,13 +74,17 @@ rectangle is drawn; on release:
 - **all other charts** in the tab adopt the horizontal range — making it
   easy to compare the same time or frequency window across charts.
 
-Right-click menu zoom actions:
+Right-click menu zoom actions (the accelerator is shown beside each
+menu row):
 
-| Action | Effect |
-| --- | --- |
-| **Zoom to Fit** | Resets the full zoom window of the clicked chart (horizontal-only reset on the other charts). |
-| **Autorange** | Resets the vertical zoom of the clicked chart only. |
-| **Zoom Abscissa Extent** | Horizontal-only zoom reset on all charts. |
+| Action | Shortcut | Effect |
+| --- | --- | --- |
+| **Zoom to Fit** | `Cmd+1` | Resets the full zoom window of the clicked chart (horizontal-only reset on the other charts). |
+| **Autorange** | `Cmd+2` | Resets the vertical zoom of the clicked chart only. |
+| **Zoom Abscissa Extent** | `Cmd+0` | Horizontal-only zoom reset on all charts. |
+
+The accelerator runs the same command as the row. With the chart panel active it targets the chart
+under the pointer; while the menu is open it runs the row's command and dismisses the menu.
 
 ## FFT of plotted signals
 
@@ -154,14 +158,25 @@ Click **OK** to redraw the chart with only the selected step curves.
 
 ## Managing charts
 
-All chart management lives in the right-click context menu of a chart:
+Chart management lives in the right-click context menu. The chart-stack
+actions are grouped under the nested **Chart** submenu:
 
 | Action | Effect |
 | --- | --- |
 | **Add Chart** | Inserts a new empty chart directly after the clicked one. |
+| **Move Chart Up** | Moves the clicked chart one slot up; stays visible and disabled for the first chart. |
+| **Move Chart Down** | Moves the clicked chart one slot down; stays visible and disabled for the last chart. |
 | **Delete Chart** | Removes the clicked chart (the panel always keeps at least one). |
 | **Delete All Plots** | Clears every series of the clicked chart. |
 | **New Window** | Opens an independent window with the same dataset — handy for comparing two zoom windows side by side. |
+
+The plot actions (**Add/Remove Plots...**, **Delete All Plots**), the nested
+**Chart** submenu and **New Window** sit at the top level of the menu. Smith
+charts omit the zoom group, the **Chart** submenu, **New Window** and
+**Calculate FFT...**, keeping the plot actions and **Step Tool...** when the
+dataset offers it. **Calculate FFT...** appears on a cartesian chart of a
+time-domain dataset, and **Step Tool...** appears whenever the active dataset
+carries steps, on either plane.
 
 Charts can be **reordered** by dragging: grab the ☰ grip in the
 top-right corner of a chart and drop it between two charts — a blue
