@@ -34,8 +34,8 @@ namespace studio
     class ChartView final : public albor::Widget
     {
     public:
-        // build the view over the window engine, the text engine and the resize timer registry
-        ChartView(albor::BindingEngine* engine, albor::TextEngine* text, albor::TimerScheduler* timers = nullptr);
+        // build the view over the window engines, the resize timers and the optional window command registry
+        ChartView(albor::BindingEngine* engine, albor::TextEngine* text, albor::TimerScheduler* timers = nullptr, albor::CommandRegistry* command_registry = nullptr);
 
         ~ChartView() override;
 
@@ -233,6 +233,9 @@ namespace studio
         // install the theme and fill the menu rows the popup shows
         void populate_context_menu(albor::Menu& menu, std::size_t chart_index);
 
+        // report whether the popup surface that owns the menu tree is still on screen
+        [[nodiscard]] bool menu_tree_shown() const;
+
         // hand out the chart a view-local point lands on, which the menu and its shortcuts target
         [[nodiscard]] std::size_t chart_at(albor::Point local_point) const;
 
@@ -331,8 +334,11 @@ namespace studio
         // the text engine the context menu measures its rows with
         albor::TextEngine* m_menu_text = nullptr;
 
-        // the window command registry the context menu accelerators bind into
-        albor::CommandRegistry m_command_registry;
+        // the command registry the view owns when no window registry was borrowed
+        albor::CommandRegistry m_owned_command_registry;
+
+        // the command registry the context menu accelerators bind into, borrowed or owned
+        albor::CommandRegistry* m_command_registry = nullptr;
 
         // the shared commands the context menu rows bind
         std::vector<std::unique_ptr<albor::Command>> m_context_commands;
@@ -345,6 +351,9 @@ namespace studio
 
         // the popup surface the last context menu opened, which owns its tree
         albor::MenuPopup m_menu_popup;
+
+        // the popup menu tree the surface owns, which the view reads to follow its visibility
+        albor::Menu* m_menu_tree = nullptr;
 
         // whether a popup surface owns a tree that still has to be released
         bool m_menu_surface = false;

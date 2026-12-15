@@ -177,30 +177,35 @@ namespace
     static_assert(CHART_COMMAND_COUNT == static_cast<std::size_t>(studio::ChartCommand::NewWindow) + 1);
 } // namespace
 
-studio::ChartView::ChartView(albor::BindingEngine* engine, albor::TextEngine* text, albor::TimerScheduler* timers) :
+studio::ChartView::ChartView(albor::BindingEngine* engine, albor::TextEngine* text, albor::TimerScheduler* timers, albor::CommandRegistry* command_registry) :
     albor::Widget(engine, "charts_view"), m_text(text), m_outline_resolver(text != nullptr ? text->glyph_outline_resolver() : albor::GlyphOutlineResolver{}), m_timers(timers), m_menu_text(text) {
     // a secondary press asks the panel for its chart context menu
     set_on_context_menu([this](const albor::Point point) { open_context_menu(point); });
+    // a borrowed window registry outlives the view, while a detached view owns its own
+    m_command_registry = command_registry != nullptr ? command_registry : &m_owned_command_registry;
     // build the shared commands the context menu rows bind
     for (const ChartCommandSpec& spec : CHART_COMMAND_SPECS) {
         // the command is owned by the view and shared by its menu row and shortcut route
         auto command = std::make_unique<albor::Command>(spec.id, spec.label);
         // the action hides the surface, defers its teardown and routes through the presenter path
         command->set_action([this, kind = spec.command](const albor::CommandInvocation&) {
-            // the chart the last menu or pointer named is the one the command targets
-            const std::size_t target = m_menu_chart_index < m_frames.size() ? m_menu_chart_index : 0;
-            // hide the surface before the presenter changes the charts
+            // hide the surface before the presenter changes the charts, even when the panel is hidden
             close_context_menu();
             // release the popup tree after the dispatching event returns
             schedule_menu_destroy();
+            // a hidden chart panel runs no command, so an accelerator never reaches a hidden chart
+            if (!visible_in_tree())
+                return;
+            // the chart the last menu or pointer named is the one the command targets
+            const std::size_t target = m_menu_chart_index < m_frames.size() ? m_menu_chart_index : 0;
             // forward the command to the presenter for the chart the command targets
             run_chart_command(kind, target);
         });
         // the window registry indexes the command, so the input controller can route its accelerator
-        m_command_registry.join(*command);
+        m_command_registry->join(*command);
         // the accelerated commands bind their primary shortcut in the window registry
         if (spec.shortcut_key != albor::Key::None)
-            (void)m_command_registry.bind_shortcut(albor::Shortcut{.key = spec.shortcut_key, .modifiers = albor::Modifiers{.command = true}}, spec.id);
+            (void)m_command_registry->bind_shortcut(albor::Shortcut{.key = spec.shortcut_key, .modifiers = albor::Modifiers{.command = true}}, spec.id);
         // the shared set keeps every command in enum order, so the slot names its command
         m_context_commands.push_back(std::move(command));
     }
@@ -927,6 +932,9 @@ void studio::ChartView::paint_content(albor::RenderContext& context) {
 }
 
 void studio::ChartView::dispatch_event(albor::Event& event) {
+    // a hidden popup tree is released once the event that dismissed it returns
+    if (m_menu_surface && m_menu_tree != nullptr && !menu_tree_shown())
+        schedule_menu_destroy();
     // an aborted capture drops the gesture without changing the charts, even while the view is hidden
     if (event.kind == albor::EventKind::PointerCancel) {
         // the input layer already owns the cancel, so it is consumed when a gesture was live
@@ -998,7 +1006,7 @@ void studio::ChartView::dispatch_event(albor::Event& event) {
     // a move either extends a gesture or updates the hover readout
     if (event.kind == albor::EventKind::PointerMove) {
         // the chart under the pointer is the target an accelerator names while no menu is open
-        if (!m_menu_surface && !m_frames.empty()) {
+        if (!menu_tree_shown() && !m_frames.empty()) {
             // the vertical slice the pointer entered decides the chart
             const std::size_t chart = chart_at(local);
             // a new chart publishes its command applicability before the next key arrives
@@ -1235,9 +1243,22 @@ std::size_t studio::ChartView::chart_at(const albor::Point local_point) const {
     const float height = bounds().height;
     if (height <= 0.0f)
         return 0;
+    // a captured pointer outside the panel clamps to the nearest chart before the cast
+    const float ratio = std::clamp(local_point.y / height, 0.0f, 1.0f);
     // the vertical slice the point lands in names the chart
-    const std::size_t index = static_cast<std::size_t>(local_point.y / height * static_cast<float>(m_frames.size()));
+    const std::size_t index = static_cast<std::size_t>(ratio * static_cast<float>(m_frames.size()));
     return std::min(index, m_frames.size() - 1);
+}
+
+bool studio::ChartView::menu_tree_shown() const {
+    // a view without a captured popup tree has no shown menu
+    if (m_menu_tree == nullptr)
+        return false;
+    // the popup surface that owns the tree decides whether the menu is still on screen
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle popup = application.window_for_node(*m_menu_tree);
+    const albor::Window* window = popup.valid() ? application.window(popup) : nullptr;
+    return window != nullptr && window->visible();
 }
 
 void studio::ChartView::update_context_commands() {
@@ -1290,9 +1311,9 @@ void studio::ChartView::add_context_menu_row(albor::Menu& menu, const ChartComma
     albor::MenuItem& row = menu.add_item(entry.state().label, context_row_id(command));
     row.set_command(&entry);
     // a command bound in the accelerator table presents its spelling beside the label
-    const std::vector<albor::Shortcut> shortcuts = m_command_registry.shortcuts().for_command(entry.id());
+    const std::vector<albor::Shortcut> shortcuts = m_command_registry->shortcuts().for_command(entry.id());
     if (!shortcuts.empty())
-        row.set_shortcut(m_command_registry.shortcuts(), shortcuts.front());
+        row.set_shortcut(m_command_registry->shortcuts(), shortcuts.front());
 }
 
 void studio::ChartView::populate_context_menu(albor::Menu& menu, const std::size_t chart_index) {
@@ -1361,7 +1382,7 @@ std::unique_ptr<albor::Menu> studio::ChartView::build_context_menu(albor::Bindin
     return menu;
 }
 
-albor::CommandRegistry& studio::ChartView::command_registry() { return m_command_registry; }
+albor::CommandRegistry& studio::ChartView::command_registry() { return *m_command_registry; }
 
 void studio::ChartView::open_context_menu(const albor::Point local_point) {
     // a panel with no engine, chart or text engine has no menu to offer
@@ -1369,12 +1390,26 @@ void studio::ChartView::open_context_menu(const albor::Point local_point) {
         return;
     // the chart the press lands on, by the vertical slice it fills
     const std::size_t index = chart_at(local_point);
+    // the helper releases the previous popup tree before the new surface opens
+    m_menu_tree = nullptr;
     // a fresh surface takes a new generation, so a pending teardown cannot release it
     ++m_menu_generation;
     // a native dismissal releases the surface once the notification returns
     const auto on_closed = [this] { schedule_menu_destroy(); };
     // the helper opens a fresh popup with the card cast inset and measures the built menu
-    m_menu_surface = m_menu_popup.open(*this, *engine(), *m_menu_text, local_point, theme(), [this, index](albor::Menu& menu) { populate_context_menu(menu, index); }, on_closed);
+    m_menu_surface = m_menu_popup.open(
+        *this, *engine(), *m_menu_text, local_point, theme(),
+        [this, index](albor::Menu& menu) {
+            // the measured menu runs on the owner engines while the popup tree runs on the popup stage engines
+            if (menu.engine() != engine())
+                m_menu_tree = &menu;
+            // the builder installs the theme and fills the rows every open shows
+            populate_context_menu(menu, index);
+        },
+        on_closed);
+    // a refused opening leaves no popup tree to observe
+    if (!m_menu_surface)
+        m_menu_tree = nullptr;
 }
 
 void studio::ChartView::close_context_menu() {
@@ -1401,6 +1436,8 @@ void studio::ChartView::schedule_menu_destroy() {
 }
 
 void studio::ChartView::destroy_context_menu() {
+    // the popup tree no longer exists once the helper releases it
+    m_menu_tree = nullptr;
     // the helper releases the surface and the tree it built
     m_menu_popup.destroy();
     // no popup surface owns a tree from here

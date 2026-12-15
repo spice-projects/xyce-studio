@@ -233,6 +233,8 @@ bool studio::MainWindowView::create() {
         apply_toolbar_icons(m_theme->scheme() == albor::ColorScheme::Dark);
     // create the native views and insert them into the hosts the shell always carries
     if (albor::WindowStage* stage = m_app->stage(m_handle)) {
+        // the shell owns the window command registry the stage borrows for its lifetime
+        stage->set_command_registry(&m_command_registry);
         // the document strip sits between the toolbar and the body
         if (albor::UiNode* host = find_node(*m_root, "document_tabs_host")) {
             auto tabs = std::make_unique<DocumentTabs>(&stage->binding_engine(), &stage->text_engine());
@@ -245,11 +247,9 @@ bool studio::MainWindowView::create() {
         }
         // the chart canvas fills the body while a dataset tab is active
         if (albor::UiNode* host = find_node(*m_root, "charts_host")) {
-            auto charts = std::make_unique<ChartView>(&stage->binding_engine(), &stage->text_engine(), &m_app->timers());
+            auto charts = std::make_unique<ChartView>(&stage->binding_engine(), &stage->text_engine(), &m_app->timers(), &m_command_registry);
             // remember the view so the presenter can feed it
             m_chart_view = charts.get();
-            // the chart accelerators belong to this window, which routes them through its own registry
-            stage->set_command_registry(&charts->command_registry());
             host->add_child(std::move(charts));
             host->invalidate_layout();
         }

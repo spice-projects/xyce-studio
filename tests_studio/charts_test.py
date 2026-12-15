@@ -154,7 +154,8 @@ class ChartsPanelChecks(unittest.TestCase):
             expect(chart).to_have_name("1 line chart")
             # act: open the context menu on the first chart without a pointer
             chart.click("open-context-menu")
-            # assert: the accelerated rows present the shortcut table spelling as their value
+            # assert: the open popup tree carries the menu card identity and the accelerator values
+            expect(app.get_by_id("chart_menu")).to_exist()
             zoom = app.get_by_id("chart_menu_zoom_to_fit")
             zoom.wait_for_exists()
             expect(zoom).to_have_value("Cmd+1")
@@ -164,8 +165,9 @@ class ChartsPanelChecks(unittest.TestCase):
             submenu = app.get_by_id("chart_menu_chart")
             submenu.wait_for_exists()
             submenu.click("expand")
-            # assert: the branch announces the expanded state and both moves stay in place disabled
+            # assert: the branch announces the expanded state, exposes its child menu and keeps both moves disabled
             expect(submenu).to_have_state("expanded")
+            expect(app.get_by_id("chart_menu_chart_menu")).to_exist()
             move_up = app.get_by_id("chart_menu_move_chart_up")
             move_down = app.get_by_id("chart_menu_move_chart_down")
             move_up.wait_for_exists()

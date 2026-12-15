@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "albor/application/lifetime_token.h"
+#include "albor/commands/command_registry.h"
 #include "albor/render/image_resource.h"
 #include "albor/window/window_handle.h"
 #include "charts/chart_palette.h"
@@ -191,6 +192,9 @@ namespace studio
 
         // the presenter that receives the shell interactions, null while none is wired
         MainWindowViewEvents* m_events = nullptr;
+
+        // the window command registry the stage and the chart view borrow
+        albor::CommandRegistry m_command_registry;
 
         // the native chart view the tree owns after creation
         ChartView* m_chart_view = nullptr;

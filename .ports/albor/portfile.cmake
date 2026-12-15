@@ -1,8 +1,8 @@
 # the albor port, which pins the source the package builds from and installs the checked-in cmake story of it (AD-19)
 #
 # albor is not in the vcpkg registry, so this overlay port is vendored here and fetches the commit
-# that carries the TextField line numbers, the hard-break caret fix and the menu substrate, which the published
-# v0.0.1 release predates.
+# that carries the TextField line numbers, the hard-break caret fix and the menu substrate with its cascade surfaces,
+# which the published v0.0.1 release predates.
 # ALBOR_PORT_SOURCE_PATH overrides the fetch for a local pass. Bump the REF and the port version
 # together: the version invalidates a cached package from an older commit.
 

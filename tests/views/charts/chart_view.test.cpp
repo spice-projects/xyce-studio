@@ -1784,6 +1784,153 @@ TEST(StudioChartViewChecks, a_chart_shortcut_routes_through_the_window_registry)
     EXPECT_NE(view->command_registry().find_shortcut(albor::Shortcut{.key = albor::Key::One, .modifiers = albor::Modifiers{.command = true}}), nullptr);
 }
 
+TEST(StudioChartViewChecks, pointer_hover_retargets_the_chart_shortcut) {
+    // arrange: a view over two charts borrowing a window command registry
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    albor::CommandRegistry registry;
+    auto root = std::make_unique<albor::ColumnLayout>();
+    auto charts = std::make_unique<studio::ChartView>(&engine, &text, nullptr, &registry);
+    studio::ChartView* view = charts.get();
+    root->add_child(std::move(charts));
+    ChartFrame frame;
+    frame.frame_w = 400.0f;
+    frame.frame_h = 300.0f;
+    frame.plot_x = 50.0f;
+    frame.plot_y = 20.0f;
+    frame.plot_w = 300.0f;
+    frame.plot_h = 240.0f;
+    view->set_frames({frame, frame});
+    view->arrange(albor::Rect::from_origin_size(albor::Point{.x = 0.0f, .y = 0.0f}, albor::Size{.width = 400.0f, .height = 300.0f}));
+    std::size_t invoked_index = 99;
+    int calls = 0;
+    view->set_on_chart_command([&](studio::ChartCommand, const std::size_t index) {
+        // the sink records the chart the shortcut targeted
+        invoked_index = index;
+        calls++;
+    });
+    albor::InputController input;
+    input.attach(*root);
+    input.set_command_registry(&registry);
+    // act: move the pointer over the second chart and press the zoom accelerator
+    albor::Event move{.kind = albor::EventKind::PointerMove, .position = albor::Point{.x = 100.0f, .y = 225.0f}};
+    view->dispatch_event(move);
+    albor::Event key{.kind = albor::EventKind::KeyDown, .key = albor::Key::One, .modifiers = albor::Modifiers{.command = true}};
+    input.deliver(key);
+    // assert: the borrowed registry routes the accelerator and the pointer retargeted it to the second chart
+    EXPECT_EQ(&view->command_registry(), &registry);
+    EXPECT_NE(registry.find_shortcut(albor::Shortcut{.key = albor::Key::One, .modifiers = albor::Modifiers{.command = true}}), nullptr);
+    EXPECT_EQ(invoked_index, 1U);
+    EXPECT_EQ(calls, 1);
+}
+
+TEST(StudioChartViewChecks, pointer_moves_outside_the_panel_clamp_the_chart_target) {
+    // arrange: a view over two charts in a tree whose input controller borrows its registry
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    auto root = std::make_unique<albor::ColumnLayout>();
+    auto charts = std::make_unique<studio::ChartView>(&engine, &text);
+    studio::ChartView* view = charts.get();
+    root->add_child(std::move(charts));
+    ChartFrame frame;
+    frame.frame_w = 400.0f;
+    frame.frame_h = 300.0f;
+    frame.plot_x = 50.0f;
+    frame.plot_y = 20.0f;
+    frame.plot_w = 300.0f;
+    frame.plot_h = 240.0f;
+    view->set_frames({frame, frame});
+    view->arrange(albor::Rect::from_origin_size(albor::Point{.x = 0.0f, .y = 0.0f}, albor::Size{.width = 400.0f, .height = 300.0f}));
+    std::size_t invoked_index = 99;
+    int calls = 0;
+    view->set_on_chart_command([&](studio::ChartCommand, const std::size_t index) {
+        // the sink records the chart the shortcut targeted
+        invoked_index = index;
+        calls++;
+    });
+    albor::InputController input;
+    input.attach(*root);
+    input.set_command_registry(&view->command_registry());
+    // act: move above the panel and press the zoom accelerator
+    albor::Event above{.kind = albor::EventKind::PointerMove, .position = albor::Point{.x = 100.0f, .y = -40.0f}};
+    view->dispatch_event(above);
+    albor::Event first{.kind = albor::EventKind::KeyDown, .key = albor::Key::One, .modifiers = albor::Modifiers{.command = true}};
+    input.deliver(first);
+    // assert: the negative point clamps to the first chart
+    EXPECT_EQ(invoked_index, 0U);
+    EXPECT_EQ(calls, 1);
+    // act: move below the panel and press the zoom accelerator again
+    albor::Event below{.kind = albor::EventKind::PointerMove, .position = albor::Point{.x = 100.0f, .y = 340.0f}};
+    view->dispatch_event(below);
+    albor::Event second{.kind = albor::EventKind::KeyDown, .key = albor::Key::One, .modifiers = albor::Modifiers{.command = true}};
+    input.deliver(second);
+    // assert: the point below the panel clamps to the last chart
+    EXPECT_EQ(invoked_index, 1U);
+    EXPECT_EQ(calls, 2);
+}
+
+TEST(StudioChartViewChecks, a_hidden_chart_panel_ignores_its_accelerator) {
+    // arrange: a view over one chart in a tree whose input controller borrows its registry
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    auto root = std::make_unique<albor::ColumnLayout>();
+    auto charts = std::make_unique<studio::ChartView>(&engine, &text);
+    studio::ChartView* view = charts.get();
+    root->add_child(std::move(charts));
+    ChartFrame frame;
+    frame.frame_w = 400.0f;
+    frame.frame_h = 300.0f;
+    view->set_frames({frame});
+    albor::Size measured{};
+    root->measure(albor::SizeConstraints::unconstrained(), measured);
+    root->arrange(albor::Rect::from_origin_size(albor::Point{.x = 0.0f, .y = 0.0f}, albor::Size{.width = 400.0f, .height = 300.0f}));
+    int calls = 0;
+    view->set_on_chart_command([&calls](studio::ChartCommand, std::size_t) {
+        // the sink counts every command that reaches the presenter path
+        calls++;
+    });
+    albor::InputController input;
+    input.attach(*root);
+    input.set_command_registry(&view->command_registry());
+    // act: the chart panel leaves the visible tree and the accelerator arrives
+    view->set_visible(false);
+    albor::Event key{.kind = albor::EventKind::KeyDown, .key = albor::Key::One, .modifiers = albor::Modifiers{.command = true}};
+    input.deliver(key);
+    // assert: the controller claims the key while the hidden panel runs no command
+    EXPECT_EQ(input.shortcut_invocations(), 1U);
+    EXPECT_EQ(calls, 0);
+}
+
+TEST(StudioChartViewChecks, a_hidden_chart_panel_dismisses_its_open_menu_when_an_accelerator_arrives) {
+    // arrange: a view whose context menu is open before the panel leaves the visible tree
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    RecordingPopupHost host;
+    auto view = std::make_unique<studio::ChartView>(&engine, &text);
+    view->arrange(albor::Rect::from_origin_size(albor::Point{.x = 0.0f, .y = 0.0f}, albor::Size{.width = 400.0f, .height = 300.0f}));
+    ChartFrame frame;
+    frame.frame_w = 400.0f;
+    frame.frame_h = 300.0f;
+    view->set_frames({frame});
+    int calls = 0;
+    view->set_on_chart_command([&calls](studio::ChartCommand, std::size_t) {
+        // the sink counts every command that reaches the presenter path
+        calls++;
+    });
+    ASSERT_TRUE(view->request_context_menu(albor::Point{.x = 100.0f, .y = 100.0f}));
+    view->set_visible(false);
+    // act: the accelerator arrives while the hidden panel still owns an open menu
+    albor::Command* command = view->command_registry().find_shortcut(albor::Shortcut{.key = albor::Key::One, .modifiers = albor::Modifiers{.command = true}});
+    ASSERT_NE(command, nullptr);
+    const albor::InvocationOutcome outcome = command->invoke();
+    // assert: the menu hides while the hidden panel runs no chart command
+    EXPECT_EQ(outcome, albor::InvocationOutcome::Invoked);
+    EXPECT_EQ(host.closes, 1U);
+    EXPECT_EQ(calls, 0);
+    // step: release the view after the hidden accelerator dismissed its menu
+    view.reset();
+}
+
 TEST(StudioChartViewChecks, the_chart_menu_opens_a_fresh_popup_with_the_card_cast_inset) {
     // arrange: a themed view over one cartesian chart and a recording popup host
     albor::BindingEngine engine;

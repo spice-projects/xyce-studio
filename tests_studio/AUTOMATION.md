@@ -493,9 +493,11 @@ expect(chart).to_have_name("2 line charts")
   `chart_menu_autorange` (`Cmd+2`),
   `chart_menu_zoom_abscissa_extent` (`Cmd+0`),
   `chart_menu_add_remove_plots`, `chart_menu_delete_all_plots`,
-  `chart_menu_calculate_fft`, `chart_menu_step_tool`, `chart_menu_chart` (the
-  nested `Chart` branch, whose child menu carries id
-  `chart_menu_chart_menu`) and `chart_menu_new_window`.
+  `chart_menu_calculate_fft` (present only on a cartesian chart of a
+  time-domain dataset), `chart_menu_step_tool` (present only on a dataset with
+  steps), `chart_menu_chart` (the nested `Chart` branch, whose child menu
+  carries id `chart_menu_chart_menu` while expanded) and
+  `chart_menu_new_window`.
 - Expanding `chart_menu_chart` reveals the child rows
   `chart_menu_add_chart`, `chart_menu_move_chart_up`,
   `chart_menu_move_chart_down` and `chart_menu_delete_chart`. The move rows
