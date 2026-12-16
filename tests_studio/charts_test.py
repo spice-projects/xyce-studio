@@ -144,6 +144,68 @@ class ChartsPanelChecks(unittest.TestCase):
             # assert: the original chart remains
             expect(chart).to_have_name("1 line chart")
 
+    def test_the_chart_context_menu_shows_accelerators_disabled_rows_and_a_submenu(self) -> None:
+        # arrange: one dataset whose chart offers the context menu commands
+        dataset = Path(__file__).resolve().parent / "fixtures" / "tran-simple-01.csv"
+        with TestSession(launch(args=["--dataset", str(dataset)]), self.id()) as app:
+            # arrange: the chart panel is the body
+            chart = app.get_by_id("charts_view")
+            chart.wait_for_exists()
+            expect(chart).to_have_name("1 line chart")
+            # act: open the context menu on the first chart without a pointer
+            chart.click("open-context-menu")
+            # assert: the open popup tree carries the menu card identity and the accelerator values
+            expect(app.get_by_id("chart_menu")).to_exist()
+            zoom = app.get_by_id("chart_menu_zoom_to_fit")
+            zoom.wait_for_exists()
+            expect(zoom).to_have_value("Cmd+1")
+            expect(app.get_by_id("chart_menu_autorange")).to_have_value("Cmd+2")
+            expect(app.get_by_id("chart_menu_zoom_abscissa_extent")).to_have_value("Cmd+0")
+            # act: expand the nested chart stack submenu through its semantic expand action
+            submenu = app.get_by_id("chart_menu_chart")
+            submenu.wait_for_exists()
+            submenu.click("expand")
+            # assert: the branch announces the expanded state, exposes its child menu and keeps both moves disabled
+            expect(submenu).to_have_state("expanded")
+            expect(app.get_by_id("chart_menu_chart_menu")).to_exist()
+            move_up = app.get_by_id("chart_menu_move_chart_up")
+            move_down = app.get_by_id("chart_menu_move_chart_down")
+            move_up.wait_for_exists()
+            move_down.wait_for_exists()
+            expect(move_up).to_have_state("disabled")
+            expect(move_down).to_have_state("disabled")
+            # act: collapse the nested submenu through its semantic collapse action
+            submenu.click("collapse")
+            # assert: the branch clears its expanded state and its child rows leave the tree
+            expect(submenu).not_().to_have_state("expanded")
+            expect(move_up).not_().to_exist()
+            expect(move_down).not_().to_exist()
+            # act: expand the branch again and invoke the add chart leaf through activate
+            submenu.click("expand")
+            expect(submenu).to_have_state("expanded")
+            app.get_by_id("chart_menu_add_chart").wait_for_exists()
+            app.get_by_id("chart_menu_add_chart").click("activate")
+            # assert: the menu hides and the chart stack grows to two charts
+            expect(chart).to_have_name("2 line charts")
+            expect(app.get_by_id("chart_menu_add_chart")).not_().to_exist()
+            expect(app.get_by_id("document_tabs")).to_have_name("Documents, active: tran-simple-01")
+            # step: the old popup leaves the active tree before the next request opens a fresh surface
+            app.get_by_id("chart_menu_chart").wait_for_gone()
+            # act: reopen the menu on the first chart and expand the chart submenu again
+            chart.click("open-context-menu")
+            submenu = app.get_by_id("chart_menu_chart")
+            submenu.wait_for_exists()
+            submenu.click("expand")
+            # assert: the move up stays disabled while the move down enables with a second chart
+            expect(submenu).to_have_state("expanded")
+            expect(app.get_by_id("chart_menu_move_chart_up")).to_have_state("disabled")
+            expect(app.get_by_id("chart_menu_move_chart_down")).not_().to_have_state("disabled")
+            # act: press the accelerator the zoom row presents, which routes through the window registry
+            app.client().input_key("1", modifiers="command")
+            # assert: the command ran and closed the popup, because the accelerator is a real menu route
+            expect(app.get_by_id("chart_menu_zoom_to_fit")).not_().to_exist()
+            expect(chart).to_exist()
+
     def test_the_plot_selection_dialog_edits_a_chart(self) -> None:
         # arrange: one dataset whose chart plots two expressions
         dataset = Path(__file__).resolve().parent / "fixtures" / "tran-simple-01.csv"

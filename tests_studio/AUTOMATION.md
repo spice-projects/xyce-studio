@@ -399,10 +399,11 @@ with TestSession(launch(args=["--dataset", str(dataset)]), self.id()) as app:
   tabs 1.. are the open datasets in tab order.
 - The chart text and series are pixels inside the canvas; scenario assertions
   use the accessible summary, not the pixel content.
-- The zoom and hover math is covered by the controller unit tests. The native
-  context menu commands and the document strip are driven through semantic
-  actions; the dev build also exposes `press-center` on the canvas, which
-  dispatches the pointer press a click scenario needs.
+- The zoom and hover math is covered by the controller unit tests. The context
+  menu commands and the document strip are driven through semantic actions; the
+  dev build also exposes `open-context-menu` on the canvas, which opens the
+  chart menu without a pointer, and `press-center`, which dispatches the pointer
+  press a click scenario needs.
 
 ### Open several datasets as tabs (from `charts_test.py`)
 
@@ -459,31 +460,67 @@ with tempfile.TemporaryDirectory() as tmp:
 
 ### Drive the chart context menu (from `charts_test.py`)
 
-The native context menu is a popup window that the automation host does not
-bind, and a secondary press is not reachable either. The chart surface exposes
-one semantic action per chart and command instead, and each action runs the
-same presenter path the menu rows run:
+The chart context menu is the in-tree Albor `Menu` popup, so the automation
+host publishes its semantic tree as the active tree while the menu is open.
+Open it on the first chart without a pointer through the automation build's
+`open-context-menu` action on `charts_view`, then query the row ids, expand the
+nested `Chart` submenu and activate a leaf:
 
 ```python
 chart = app.get_by_id("charts_view")
 chart.wait_for_exists()
 expect(chart).to_have_name("1 line chart")
-chart.click("chart-0-add-chart")
+chart.click("open-context-menu")
+zoom = app.get_by_id("chart_menu_zoom_to_fit")
+zoom.wait_for_exists()
+expect(zoom).to_have_value("Cmd+1")
+expect(app.get_by_id("chart_menu_zoom_abscissa_extent")).to_have_value("Cmd+0")
+submenu = app.get_by_id("chart_menu_chart")
+submenu.click("expand")
+expect(submenu).to_have_state("expanded")
+expect(app.get_by_id("chart_menu_move_chart_up")).to_have_state("disabled")
+expect(app.get_by_id("chart_menu_move_chart_down")).to_have_state("disabled")
+app.get_by_id("chart_menu_add_chart").click("activate")
 expect(chart).to_have_name("2 line charts")
-chart.click("chart-1-delete-chart")
-expect(chart).to_have_name("1 line chart")
 ```
 
-- The actions are `chart-<index>-zoom-to-fit`, `chart-<index>-autorange`,
+- The menu opens fresh at `open-context-menu` over the first chart's plot
+  center; hiding or activating a row returns the active automation tree to the
+  owning window. The open menu's semantic tree carries the `Menu` role with id
+  `chart_menu` and `MenuItem` rows whose accelerator is the value, with
+  `disabled`/`expanded` states and `activate`/`expand`/`collapse` actions.
+- Row ids are `chart_menu_zoom_to_fit` (`Cmd+1`),
+  `chart_menu_autorange` (`Cmd+2`),
+  `chart_menu_zoom_abscissa_extent` (`Cmd+0`),
+  `chart_menu_add_remove_plots`, `chart_menu_delete_all_plots`,
+  `chart_menu_calculate_fft` (present only on a cartesian chart of a
+  time-domain dataset), `chart_menu_step_tool` (present only on a dataset with
+  steps), `chart_menu_chart` (the nested `Chart` branch, whose child menu
+  carries id `chart_menu_chart_menu` while expanded) and
+  `chart_menu_new_window`.
+- Expanding `chart_menu_chart` reveals the child rows
+  `chart_menu_add_chart`, `chart_menu_move_chart_up`,
+  `chart_menu_move_chart_down` and `chart_menu_delete_chart`. The move rows
+  stay visible on every cartesian chart and are disabled for the first and last
+  chart; the nested cascade, hover delay and Left/Escape dismissal come from
+  the shared Albor `Menu`.
+- The `charts_view` canvas keeps one semantic action per chart and command:
+  `chart-<index>-zoom-to-fit`, `chart-<index>-autorange`,
   `chart-<index>-zoom-abscissa-extent`, `chart-<index>-add-remove-plots`,
-  `chart-<index>-delete-all-plots`, `chart-<index>-add-chart`,
-  `chart-<index>-delete-chart` and `chart-<index>-new-window`.
-- A Smith chart exposes only `chart-<index>-add-remove-plots` and
-  `chart-<index>-delete-all-plots`, because its plane is fixed at the unit
-  circle.
+  `chart-<index>-delete-all-plots`, `chart-<index>-calculate-fft`,
+  `chart-<index>-step-tool`, `chart-<index>-add-chart`,
+  `chart-<index>-move-chart-up`, `chart-<index>-move-chart-down`,
+  `chart-<index>-delete-chart` and `chart-<index>-new-window`; the move actions
+  stay present at stack edges and the presenter ignores the edge.
+- A Smith chart exposes only `chart-<index>-add-remove-plots`,
+  `chart-<index>-delete-all-plots` and, on a stepped dataset,
+  `chart-<index>-step-tool`, because its plane is fixed at the unit circle.
 - New Window spawns a second shell over the dataset the chart reads, and that
   window becomes the tree the automation drives until it closes; see the
   two-window recipe in `charts_test.py`.
+- The accelerators are real menu routes: with the menu open,
+  `app.client().input_key("1", modifiers="command")` runs **Zoom to Fit** and
+  closes the surface, which is the same command the row presents.
 - Add Chart inserts an empty chart after the named chart; Delete Chart removes
   it and keeps one replacement when the last chart goes.
 
@@ -605,8 +642,10 @@ with tempfile.TemporaryDirectory() as scratch:
 - Run one test while developing and the full suite once the work is done.
 - A scenario that needs a run uses `os.environ["ALBOR_FAKE_XYCE"]` and the
   `XYCE_FAKE_*` variables; never write a platform-specific shell script.
-- Native panels and context menus are not reachable by automation; use the
-  startup overrides and the semantic actions the views expose instead.
+- Native panels and dialogs are not reachable by automation; use the startup
+  overrides and the semantic actions the views expose instead. The chart
+  context menu is the in-tree popup menu its `open-context-menu` action opens,
+  so its tree is the active automation tree while it is shown.
 - Tests must not perform external network I/O; the embedded automation host and
   the application's own loopback live bridge are the only allowed endpoints.
 - Do not document the harness API here. It is owned by Albor; update

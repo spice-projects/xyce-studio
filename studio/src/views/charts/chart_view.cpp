@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <iterator>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,9 +13,9 @@
 #include "albor/application/application.h"
 #include "albor/core/constraints.h"
 #include "albor/core/paint.h"
+#include "albor/style/theme.h"
 #include "albor/widgets/menu.h"
 #include "albor/widgets/menu_item.h"
-#include "albor/window/popup_host.h"
 #include "charts/chart_style.h"
 
 namespace
@@ -120,12 +122,95 @@ namespace
 
     // the opacity of a hovered or dragged handle
     constexpr float DRAG_HANDLE_LIT_ALPHA = 1.0f;
+
+    // one chart command the context menu binds to a row
+    struct ChartCommandSpec
+    {
+        // the action the row runs
+        studio::ChartCommand command = studio::ChartCommand::ZoomToFit;
+
+        // the stable identity of the command object
+        const char* id = "";
+
+        // the label the row presents
+        const char* label = "";
+
+        // the stable identity of the menu row
+        const char* row_id = "";
+
+        // the accelerator key bound in the shortcut table, or none
+        albor::Key shortcut_key = albor::Key::None;
+    };
+
+    // every chart command in enum order, which indexes the shared command vector and its rows
+    constexpr ChartCommandSpec CHART_COMMAND_SPECS[] = {
+        // fit both axes of the targeted chart
+        {studio::ChartCommand::ZoomToFit, "chart.zoom_to_fit", "Zoom to Fit", "chart_menu_zoom_to_fit", albor::Key::One},
+        // reset only the ordinate of the targeted chart
+        {studio::ChartCommand::Autorange, "chart.autorange", "Autorange", "chart_menu_autorange", albor::Key::Two},
+        // reset the abscissa extent of every chart
+        {studio::ChartCommand::ZoomAbscissaExtent, "chart.zoom_abscissa_extent", "Zoom Abscissa Extent", "chart_menu_zoom_abscissa_extent", albor::Key::Zero},
+        // edit the expressions the targeted chart plots
+        {studio::ChartCommand::AddRemovePlots, "chart.add_remove_plots", "Add/Remove Plots...", "chart_menu_add_remove_plots", albor::Key::None},
+        // drop every plotted series of the targeted chart
+        {studio::ChartCommand::DeleteAllPlots, "chart.delete_all_plots", "Delete All Plots", "chart_menu_delete_all_plots", albor::Key::None},
+        // compute an FFT over the chart's plots
+        {studio::ChartCommand::CalculateFft, "chart.calculate_fft", "Calculate FFT...", "chart_menu_calculate_fft", albor::Key::None},
+        // choose the steps the chart keeps active
+        {studio::ChartCommand::StepTool, "chart.step_tool", "Step Tool...", "chart_menu_step_tool", albor::Key::None},
+        // insert an empty chart after the targeted one
+        {studio::ChartCommand::AddChart, "chart.add_chart", "Add Chart", "chart_menu_add_chart", albor::Key::None},
+        // move the targeted chart one slot up
+        {studio::ChartCommand::MoveChartUp, "chart.move_chart_up", "Move Chart Up", "chart_menu_move_chart_up", albor::Key::None},
+        // move the targeted chart one slot down
+        {studio::ChartCommand::MoveChartDown, "chart.move_chart_down", "Move Chart Down", "chart_menu_move_chart_down", albor::Key::None},
+        // remove the targeted chart, keeping at least one chart
+        {studio::ChartCommand::DeleteChart, "chart.delete_chart", "Delete Chart", "chart_menu_delete_chart", albor::Key::None},
+        // show the dataset the chart reads in a window of its own
+        {studio::ChartCommand::NewWindow, "chart.new_window", "New Window", "chart_menu_new_window", albor::Key::None},
+    };
+
+    // the number of chart commands the shared set holds
+    constexpr std::size_t CHART_COMMAND_COUNT = std::size(CHART_COMMAND_SPECS);
+
+    // the command set indexes the enum directly, so the last action must sit in the final slot
+    static_assert(CHART_COMMAND_COUNT == static_cast<std::size_t>(studio::ChartCommand::NewWindow) + 1);
 } // namespace
 
-studio::ChartView::ChartView(albor::BindingEngine* engine, albor::TextEngine* text, albor::TimerScheduler* timers) :
+studio::ChartView::ChartView(albor::BindingEngine* engine, albor::TextEngine* text, albor::TimerScheduler* timers, albor::CommandRegistry* command_registry) :
     albor::Widget(engine, "charts_view"), m_text(text), m_outline_resolver(text != nullptr ? text->glyph_outline_resolver() : albor::GlyphOutlineResolver{}), m_timers(timers), m_menu_text(text) {
     // a secondary press asks the panel for its chart context menu
     set_on_context_menu([this](const albor::Point point) { open_context_menu(point); });
+    // a borrowed window registry outlives the view, while a detached view owns its own
+    m_command_registry = command_registry != nullptr ? command_registry : &m_owned_command_registry;
+    // build the shared commands the context menu rows bind
+    for (const ChartCommandSpec& spec : CHART_COMMAND_SPECS) {
+        // the command is owned by the view and shared by its menu row and shortcut route
+        auto command = std::make_unique<albor::Command>(spec.id, spec.label);
+        // the action hides the surface, defers its teardown and routes through the presenter path
+        command->set_action([this, kind = spec.command](const albor::CommandInvocation&) {
+            // hide the surface before the presenter changes the charts, even when the panel is hidden
+            close_context_menu();
+            // release the popup tree after the dispatching event returns
+            schedule_menu_destroy();
+            // a hidden chart panel runs no command, so an accelerator never reaches a hidden chart
+            if (!visible_in_tree())
+                return;
+            // the chart the last menu or pointer named is the one the command targets
+            const std::size_t target = m_menu_chart_index < m_frames.size() ? m_menu_chart_index : 0;
+            // forward the command to the presenter for the chart the command targets
+            run_chart_command(kind, target);
+        });
+        // the window registry indexes the command, so the input controller can route its accelerator
+        m_command_registry->join(*command);
+        // the accelerated commands bind their primary shortcut in the window registry
+        if (spec.shortcut_key != albor::Key::None)
+            (void)m_command_registry->bind_shortcut(albor::Shortcut{.key = spec.shortcut_key, .modifiers = albor::Modifiers{.command = true}}, spec.id);
+        // the shared set keeps every command in enum order, so the slot names its command
+        m_context_commands.push_back(std::move(command));
+    }
+    // the command states follow the empty chart stack until a frame or menu arrives
+    update_context_commands();
 }
 
 const albor::TextLayout& studio::ChartView::label_layout(const std::string& text) {
@@ -204,6 +289,11 @@ void studio::ChartView::set_frames(std::vector<ChartFrame> frames) {
     m_hovered_handle.reset();
     // keep the frames the base layers are recorded from
     m_frames = std::move(frames);
+    // a stack that shrank drops the menu target onto its last remaining chart
+    if (!m_frames.empty() && m_menu_chart_index >= m_frames.size())
+        m_menu_chart_index = m_frames.size() - 1;
+    // the context menu commands follow the rebuilt chart stack
+    update_context_commands();
     // the chart content changed, so the panel redraws
     invalidate();
 }
@@ -230,6 +320,8 @@ void studio::ChartView::set_fft_available(const bool available) {
         return;
     // remember whether the tool applies
     m_fft_available = available;
+    // the context menu command rows follow the new availability
+    update_context_commands();
     // the context menu and the semantic actions follow
     invalidate();
 }
@@ -240,6 +332,8 @@ void studio::ChartView::set_step_tool_available(const bool available) {
         return;
     // remember whether the tool applies
     m_step_tool_available = available;
+    // the context menu command rows follow the new availability
+    update_context_commands();
     // the context menu and the semantic actions follow
     invalidate();
 }
@@ -838,6 +932,9 @@ void studio::ChartView::paint_content(albor::RenderContext& context) {
 }
 
 void studio::ChartView::dispatch_event(albor::Event& event) {
+    // a hidden popup tree is released once the event that dismissed it returns
+    if (m_menu_surface && m_menu_tree != nullptr && !menu_tree_shown())
+        schedule_menu_destroy();
     // an aborted capture drops the gesture without changing the charts, even while the view is hidden
     if (event.kind == albor::EventKind::PointerCancel) {
         // the input layer already owns the cancel, so it is consumed when a gesture was live
@@ -908,6 +1005,18 @@ void studio::ChartView::dispatch_event(albor::Event& event) {
     }
     // a move either extends a gesture or updates the hover readout
     if (event.kind == albor::EventKind::PointerMove) {
+        // the chart under the pointer is the target an accelerator names while no menu is open
+        if (!menu_tree_shown() && !m_frames.empty()) {
+            // the vertical slice the pointer entered decides the chart
+            const std::size_t chart = chart_at(local);
+            // a new chart publishes its command applicability before the next key arrives
+            if (chart != m_menu_chart_index) {
+                // the pointer target replaces the chart the last menu named
+                m_menu_chart_index = chart;
+                // the shared command state follows the chart under the pointer
+                update_context_commands();
+            }
+        }
         // a reorder consumes the move
         if (m_reordering) {
             // the ghost follows the pointer
@@ -1116,148 +1225,209 @@ void studio::ChartView::cancel_reorder() {
     invalidate();
 }
 
-std::vector<studio::ChartContextMenuEntry> studio::ChartView::context_menu_entries(const std::size_t chart_index) const {
+albor::Command& studio::ChartView::context_command(const ChartCommand command) {
+    // the shared set keeps every command in enum order, so the slot names its command
+    return *m_context_commands[static_cast<std::size_t>(command)];
+}
+
+const char* studio::ChartView::context_row_id(const ChartCommand command) {
+    // the spec names the stable row identity the menu presents
+    return CHART_COMMAND_SPECS[static_cast<std::size_t>(command)].row_id;
+}
+
+std::size_t studio::ChartView::chart_at(const albor::Point local_point) const {
+    // a view without a frame has no chart the point can name
+    if (m_frames.empty())
+        return 0;
+    // a degenerate panel puts every point on the first chart
+    const float height = bounds().height;
+    if (height <= 0.0f)
+        return 0;
+    // a captured pointer outside the panel clamps to the nearest chart before the cast
+    const float ratio = std::clamp(local_point.y / height, 0.0f, 1.0f);
+    // the vertical slice the point lands in names the chart
+    const std::size_t index = static_cast<std::size_t>(ratio * static_cast<float>(m_frames.size()));
+    return std::min(index, m_frames.size() - 1);
+}
+
+bool studio::ChartView::menu_tree_shown() const {
+    // a view without a captured popup tree has no shown menu
+    if (m_menu_tree == nullptr)
+        return false;
+    // the popup surface that owns the tree decides whether the menu is still on screen
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle popup = application.window_for_node(*m_menu_tree);
+    const albor::Window* window = popup.valid() ? application.window(popup) : nullptr;
+    return window != nullptr && window->visible();
+}
+
+void studio::ChartView::update_context_commands() {
+    // a target past the chart stack has no applicable command
+    const bool exists = m_menu_chart_index < m_frames.size();
+    // the smith plane is fixed at the unit circle, so only a cartesian chart takes the zoom and stack groups
+    const bool cartesian = exists && !m_frames[m_menu_chart_index].smith;
+    // fit both axes of the targeted chart
+    context_command(ChartCommand::ZoomToFit).set_visible(cartesian);
+    context_command(ChartCommand::ZoomToFit).set_enabled(true);
+    // reset only the ordinate of the targeted chart
+    context_command(ChartCommand::Autorange).set_visible(cartesian);
+    context_command(ChartCommand::Autorange).set_enabled(true);
+    // reset the abscissa extent of every chart
+    context_command(ChartCommand::ZoomAbscissaExtent).set_visible(cartesian);
+    context_command(ChartCommand::ZoomAbscissaExtent).set_enabled(true);
+    // edit the expressions the chart plots, which applies to both chart kinds
+    context_command(ChartCommand::AddRemovePlots).set_visible(exists);
+    context_command(ChartCommand::AddRemovePlots).set_enabled(true);
+    // drop every plotted series of the chart, which applies to both chart kinds
+    context_command(ChartCommand::DeleteAllPlots).set_visible(exists);
+    context_command(ChartCommand::DeleteAllPlots).set_enabled(true);
+    // the FFT only applies to a cartesian chart of a time-domain dataset
+    context_command(ChartCommand::CalculateFft).set_visible(cartesian && m_fft_available);
+    context_command(ChartCommand::CalculateFft).set_enabled(true);
+    // the step tool applies to either plane of a stepped dataset
+    context_command(ChartCommand::StepTool).set_visible(exists && m_step_tool_available);
+    context_command(ChartCommand::StepTool).set_enabled(true);
+    // insert an empty chart after the targeted one
+    context_command(ChartCommand::AddChart).set_visible(cartesian);
+    context_command(ChartCommand::AddChart).set_enabled(true);
+    // the first chart has nothing above it, so the move stays visible and disabled at the edge
+    context_command(ChartCommand::MoveChartUp).set_visible(cartesian);
+    context_command(ChartCommand::MoveChartUp).set_enabled(cartesian && m_menu_chart_index > 0);
+    // the last chart has nothing below it, so the move stays visible and disabled at the edge
+    context_command(ChartCommand::MoveChartDown).set_visible(cartesian);
+    context_command(ChartCommand::MoveChartDown).set_enabled(cartesian && m_menu_chart_index + 1 < m_frames.size());
+    // remove the targeted chart, keeping at least one chart
+    context_command(ChartCommand::DeleteChart).set_visible(cartesian);
+    context_command(ChartCommand::DeleteChart).set_enabled(true);
+    // show the dataset in a window of its own
+    context_command(ChartCommand::NewWindow).set_visible(cartesian);
+    context_command(ChartCommand::NewWindow).set_enabled(true);
+}
+
+void studio::ChartView::add_context_menu_row(albor::Menu& menu, const ChartCommand command) {
+    // the shared command owns the label and the applicability of the row
+    albor::Command& entry = context_command(command);
+    // the row carries its stable id and binds to the shared command
+    albor::MenuItem& row = menu.add_item(entry.state().label, context_row_id(command));
+    row.set_command(&entry);
+    // a command bound in the accelerator table presents its spelling beside the label
+    const std::vector<albor::Shortcut> shortcuts = m_command_registry->shortcuts().for_command(entry.id());
+    if (!shortcuts.empty())
+        row.set_shortcut(m_command_registry->shortcuts(), shortcuts.front());
+}
+
+void studio::ChartView::populate_context_menu(albor::Menu& menu, const std::size_t chart_index) {
+    // the menu card resolves its plate, radius, hairline and cast from the installed theme
+    if (const albor::Theme* installed = theme())
+        menu.set_theme(installed);
+    // name the menu card so automation can address the open popup tree
+    menu.set_explicit_id("chart_menu");
+    // remember the chart the shared commands target
+    m_menu_chart_index = chart_index;
+    // publish the command applicability before the rows bind their state
+    update_context_commands();
     // a chart index past the frames has no menu
     if (chart_index >= m_frames.size())
-        return {};
-    // the smith plane is fixed at the unit circle, so its chart only offers the plot command
+        return;
+    // the smith plane is fixed at the unit circle, so its chart only offers the plot group
     const bool cartesian = !m_frames[chart_index].smith;
-    // the menu under construction
-    std::vector<ChartContextMenuEntry> entries;
-    // the zoom commands apply to a cartesian chart only
+    // the zoom group applies to a cartesian chart only
     if (cartesian) {
         // fit both axes of the targeted chart
-        entries.push_back(ChartContextMenuEntry{.label = "Zoom to Fit", .command = ChartCommand::ZoomToFit});
+        add_context_menu_row(menu, ChartCommand::ZoomToFit);
         // reset only the ordinate of the targeted chart
-        entries.push_back(ChartContextMenuEntry{.label = "Autorange", .command = ChartCommand::Autorange});
+        add_context_menu_row(menu, ChartCommand::Autorange);
         // reset the abscissa extent of every chart
-        entries.push_back(ChartContextMenuEntry{.label = "Zoom Abscissa Extent", .command = ChartCommand::ZoomAbscissaExtent});
-        // separate the zoom group from the plot commands
-        entries.push_back(ChartContextMenuEntry{.label = {}, .command = ChartCommand::ZoomToFit, .separator = true});
+        add_context_menu_row(menu, ChartCommand::ZoomAbscissaExtent);
+        // separate the zoom group from the plot group
+        menu.add_separator();
     }
     // the plot dialog applies to both chart kinds
-    entries.push_back(ChartContextMenuEntry{.label = "Add/Remove Plots...", .command = ChartCommand::AddRemovePlots});
+    add_context_menu_row(menu, ChartCommand::AddRemovePlots);
     // the plot command applies to both chart kinds
-    entries.push_back(ChartContextMenuEntry{.label = "Delete All Plots", .command = ChartCommand::DeleteAllPlots});
-    // the FFT only applies to a cartesian chart of a time-domain dataset
-    if (cartesian && m_fft_available)
-        entries.push_back(ChartContextMenuEntry{.label = "Calculate FFT...", .command = ChartCommand::CalculateFft});
-    // the step tool applies to either plane of a stepped dataset
-    if (m_step_tool_available)
-        entries.push_back(ChartContextMenuEntry{.label = "Step Tool...", .command = ChartCommand::StepTool});
-    // the chart stack commands apply to a cartesian chart only
+    add_context_menu_row(menu, ChartCommand::DeleteAllPlots);
+    // the FFT row hides through its command while the active dataset has no time axis
+    add_context_menu_row(menu, ChartCommand::CalculateFft);
+    // the step tool row hides through its command while the active dataset has one step
+    add_context_menu_row(menu, ChartCommand::StepTool);
+    // the chart stack group applies to a cartesian chart only
     if (cartesian) {
-        // separate the plot command from the chart stack commands
-        entries.push_back(ChartContextMenuEntry{.label = {}, .command = ChartCommand::ZoomToFit, .separator = true});
+        // separate the plot group from the chart stack
+        menu.add_separator();
+        // the nested submenu groups the chart stack commands
+        albor::Menu& stack = menu.add_submenu("Chart", "chart_menu_chart");
+        // the child card carries its own stable identity for automation
+        stack.set_explicit_id("chart_menu_chart_menu");
         // insert an empty chart after the targeted one
-        entries.push_back(ChartContextMenuEntry{.label = "Add Chart", .command = ChartCommand::AddChart});
-        // only a chart with something above it can move up
-        if (chart_index > 0)
-            entries.push_back(ChartContextMenuEntry{.label = "Move Chart Up", .command = ChartCommand::MoveChartUp});
-        // only a chart with something below it can move down
-        if (chart_index + 1 < m_frames.size())
-            entries.push_back(ChartContextMenuEntry{.label = "Move Chart Down", .command = ChartCommand::MoveChartDown});
-        // remove the targeted chart
-        entries.push_back(ChartContextMenuEntry{.label = "Delete Chart", .command = ChartCommand::DeleteChart});
-        // separate the chart stack commands from the window command
-        entries.push_back(ChartContextMenuEntry{.label = {}, .command = ChartCommand::ZoomToFit, .separator = true});
+        add_context_menu_row(stack, ChartCommand::AddChart);
+        // move the targeted chart one slot up, disabled for the first chart
+        add_context_menu_row(stack, ChartCommand::MoveChartUp);
+        // move the targeted chart one slot down, disabled for the last chart
+        add_context_menu_row(stack, ChartCommand::MoveChartDown);
+        // remove the targeted chart, keeping at least one chart
+        add_context_menu_row(stack, ChartCommand::DeleteChart);
+        // separate the chart stack group from the window command
+        menu.add_separator();
         // show the dataset in a window of its own
-        entries.push_back(ChartContextMenuEntry{.label = "New Window", .command = ChartCommand::NewWindow});
+        add_context_menu_row(menu, ChartCommand::NewWindow);
     }
-    // hand the rows to the popup builder
-    return entries;
 }
 
 std::unique_ptr<albor::Menu> studio::ChartView::build_context_menu(albor::BindingEngine& engine, albor::TextEngine& text, const std::size_t chart_index) {
-    // the menu is the whole popup surface
+    // the menu is built over the engines the caller supplies
     auto menu = std::make_unique<albor::Menu>(&engine, &text);
-    // every row routes its command to the presenter through this view
-    for (const ChartContextMenuEntry& entry : context_menu_entries(chart_index)) {
-        // a separator groups the rows around it
-        if (entry.separator) {
-            // the rule joins the menu between the rows it separates
-            menu->add_separator();
-            // next row
-            continue;
-        }
-        // one row presents the label and runs the command
-        auto item = std::make_unique<albor::MenuItem>(&engine, &text, entry.label);
-        // the press dismisses the menu before the chart it names changes
-        item->set_on_invoke([this, command = entry.command, chart_index] {
-            // hide the surface the press landed on
-            close_context_menu();
-            // forward the chosen command to the presenter
-            run_chart_command(command, chart_index);
-        });
-        // the row joins the menu, which lays it out and routes its input
-        menu->add_child(std::move(item));
-    }
-    // the popup reads the panel palette so its rows match the shell
-    if (const albor::Theme* installed = theme()) {
-        // the menu face takes the panel role the shell paints behind it
-        menu->set_background(installed->palette().panel_background[0]);
-        // every row takes the theme colors and metrics
-        albor::apply_theme(*menu, *installed);
-    }
-    // hand the built menu to the popup stage
+    // the builder installs the theme and fills the rows every open shows
+    populate_context_menu(*menu, chart_index);
+    // hand the built menu to the caller
     return menu;
 }
+
+albor::CommandRegistry& studio::ChartView::command_registry() { return *m_command_registry; }
 
 void studio::ChartView::open_context_menu(const albor::Point local_point) {
     // a panel with no engine, chart or text engine has no menu to offer
     if (engine() == nullptr || m_frames.empty() || m_menu_text == nullptr)
         return;
-    // the content the chart slots share
-    const float content_height = bounds().height;
     // the chart the press lands on, by the vertical slice it fills
-    const std::size_t index = content_height <= 0.0f ? 0 : std::min(static_cast<std::size_t>(local_point.y / content_height * static_cast<float>(m_frames.size())), m_frames.size() - 1);
-    // the measuring pass measures the rows the popup will build
-    auto measuring = build_context_menu(*engine(), *m_menu_text, index);
-    // the popup takes the extent the rows measured
-    albor::Size size{};
-    measuring->measure(albor::SizeConstraints::unconstrained(), size);
-    // a popup is opened by the process wide host the application installs
-    albor::PopupHost* host = albor::window_popup_host();
-    // no installed host leaves the menu without a surface
-    if (host == nullptr)
-        return;
-    // a surface from the previous open is released before the replacement takes its place
-    destroy_context_menu();
-    // the menu opens at the press, with the panel position the anchor expects
-    const albor::Rect anchor = albor::Rect::from_origin_size(albor::Point{.x = bounds().x + local_point.x, .y = bounds().y + local_point.y}, albor::Size{});
-    // the popup clears with the panel role so its first frame never flashes
-    const albor::Color background = theme() != nullptr ? theme()->palette().panel_background[0] : albor::Color::rgba(0.13f, 0.15f, 0.19f, 1.0f);
-    // the builder runs over the popup stage engines, which is where the menu tree lives
-    m_menu_popup = host->open_popup(
-        *this, anchor, size, [this, index](albor::BindingEngine& popup_engine, albor::TextEngine& popup_text) { return build_context_menu(popup_engine, popup_text, index); }, background,
-        [this] {
-            // a native dismissal releases the surface once the notification returns
-            schedule_menu_destroy();
-        });
+    const std::size_t index = chart_at(local_point);
+    // the helper releases the previous popup tree before the new surface opens
+    m_menu_tree = nullptr;
+    // a fresh surface takes a new generation, so a pending teardown cannot release it
+    ++m_menu_generation;
+    // a native dismissal releases the surface once the notification returns
+    const auto on_closed = [this] { schedule_menu_destroy(); };
+    // the helper opens a fresh popup with the card cast inset and measures the built menu
+    m_menu_surface = m_menu_popup.open(
+        *this, *engine(), *m_menu_text, local_point, theme(),
+        [this, index](albor::Menu& menu) {
+            // the measured menu runs on the owner engines while the popup tree runs on the popup stage engines
+            if (menu.engine() != engine())
+                m_menu_tree = &menu;
+            // the builder installs the theme and fills the rows every open shows
+            populate_context_menu(menu, index);
+        },
+        on_closed);
+    // a refused opening leaves no popup tree to observe
+    if (!m_menu_surface)
+        m_menu_tree = nullptr;
 }
 
 void studio::ChartView::close_context_menu() {
-    // a view without a surface has nothing to hide
-    if (!m_menu_popup.valid())
-        return;
-    // the host hides the surface before the invoking row returns
-    if (albor::PopupHost* host = albor::window_popup_host())
-        host->close_popup(m_menu_popup);
-    // the tree is released after the row callback that asked for the hide
-    schedule_menu_destroy();
+    // the helper hides the surface without destroying its tree
+    m_menu_popup.close();
 }
 
 void studio::ChartView::schedule_menu_destroy() {
-    // a view without a surface has nothing to release
-    if (!m_menu_popup.valid())
+    // a view without a live surface has nothing to release
+    if (!m_menu_surface)
         return;
-    // the surface this task may release
-    const albor::WindowHandle popup = m_menu_popup;
+    // the generation this task may release
+    const std::uint64_t generation = m_menu_generation;
     // the teardown runs after the current event, so a row callback never destroys itself
     albor::Application::instance().post(
-        [this, popup] {
+        [this, generation] {
             // a later open replaced the surface, which this task must not release
-            if (!(m_menu_popup == popup))
+            if (generation != m_menu_generation)
                 return;
             // the surface and its tree are done
             destroy_context_menu();
@@ -1266,14 +1436,12 @@ void studio::ChartView::schedule_menu_destroy() {
 }
 
 void studio::ChartView::destroy_context_menu() {
-    // a view without a surface has nothing to release
-    if (!m_menu_popup.valid())
-        return;
-    // a live host destroys the surface and the tree it built
-    if (albor::PopupHost* host = albor::window_popup_host())
-        host->destroy_popup(m_menu_popup);
-    // the handle no longer names a live surface
-    m_menu_popup = {};
+    // the popup tree no longer exists once the helper releases it
+    m_menu_tree = nullptr;
+    // the helper releases the surface and the tree it built
+    m_menu_popup.destroy();
+    // no popup surface owns a tree from here
+    m_menu_surface = false;
 }
 
 void studio::ChartView::arrange(const albor::Rect& bounds) {
@@ -1315,12 +1483,10 @@ albor::SemanticNode studio::ChartView::semantic_node() const {
             (void)node.add_action(prefix + "zoom-abscissa-extent", [this, index] { run_chart_command(ChartCommand::ZoomAbscissaExtent, index); });
             // insert an empty chart after the chart
             (void)node.add_action(prefix + "add-chart", [this, index] { run_chart_command(ChartCommand::AddChart, index); });
-            // a chart with something above it can move up
-            if (index > 0)
-                (void)node.add_action(prefix + "move-chart-up", [this, index] { run_chart_command(ChartCommand::MoveChartUp, index); });
-            // a chart with something below it can move down
-            if (index + 1 < m_frames.size())
-                (void)node.add_action(prefix + "move-chart-down", [this, index] { run_chart_command(ChartCommand::MoveChartDown, index); });
+            // move the chart one slot up at any position, because the presenter ignores the edge
+            (void)node.add_action(prefix + "move-chart-up", [this, index] { run_chart_command(ChartCommand::MoveChartUp, index); });
+            // move the chart one slot down at any position, because the presenter ignores the edge
+            (void)node.add_action(prefix + "move-chart-down", [this, index] { run_chart_command(ChartCommand::MoveChartDown, index); });
             // remove the chart, keeping at least one chart
             (void)node.add_action(prefix + "delete-chart", [this, index] { run_chart_command(ChartCommand::DeleteChart, index); });
             // show the dataset the chart reads in a window of its own
@@ -1360,6 +1526,23 @@ albor::SemanticNode studio::ChartView::semantic_node() const {
             albor::Event release = press;
             release.kind = albor::EventKind::PointerUp;
             const_cast<ChartView*>(this)->dispatch_event(release);
+        });
+        // the automation host has no right button, so the canvas exposes the context menu a press would open
+        (void)node.add_action("open-context-menu", [this] {
+            // a view without a frame has no chart to open the menu over
+            if (m_frames.empty())
+                return;
+            // the first chart frame, whose plot center the menu anchors on
+            const ChartFrame& frame = m_frames.front();
+            // the slot height the frames share
+            const float slot_height = bounds().height / static_cast<float>(m_frames.size());
+            // the scales from the frame canvas to the arranged panel
+            const float scale_x = frame.frame_w > 0.0f ? bounds().width / frame.frame_w : 1.0f;
+            const float scale_y = frame.frame_h > 0.0f ? slot_height / frame.frame_h : 1.0f;
+            // the plot center in the view's local coordinates
+            const albor::Point center{.x = (frame.plot_x + frame.plot_w * 0.5f) * scale_x, .y = (frame.plot_y + frame.plot_h * 0.5f) * scale_y};
+            // open the menu on the chart the point lands on
+            const_cast<ChartView*>(this)->open_context_menu(center);
         });
     }
 #endif
