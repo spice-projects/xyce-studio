@@ -1396,13 +1396,25 @@ TEST(StudioChartViewChecks, the_chart_menu_rows_bind_commands_and_accelerators) 
     ASSERT_NE(zoom->command(), nullptr);
     EXPECT_EQ(zoom->label(), "Zoom to Fit");
     EXPECT_EQ(zoom->command()->explicit_id(), "chart.zoom_to_fit");
+#if defined(__APPLE__)
     EXPECT_EQ(zoom->shortcut_text(), "Cmd+1");
+#else
+    EXPECT_EQ(zoom->shortcut_text(), "Ctrl+1");
+#endif
     ASSERT_NE(autorange, nullptr);
     ASSERT_NE(autorange->command(), nullptr);
+#if defined(__APPLE__)
     EXPECT_EQ(autorange->shortcut_text(), "Cmd+2");
+#else
+    EXPECT_EQ(autorange->shortcut_text(), "Ctrl+2");
+#endif
     ASSERT_NE(abscissa, nullptr);
     ASSERT_NE(abscissa->command(), nullptr);
+#if defined(__APPLE__)
     EXPECT_EQ(abscissa->shortcut_text(), "Cmd+0");
+#else
+    EXPECT_EQ(abscissa->shortcut_text(), "Ctrl+0");
+#endif
     // assert: the unavailable commands stay in the shared set while their rows hide
     ASSERT_NE(fft, nullptr);
     ASSERT_NE(fft->command(), nullptr);
@@ -1726,7 +1738,11 @@ TEST(StudioChartViewChecks, a_shortcut_table_command_reaches_the_presenter_path)
     }
     ASSERT_NE(zoom, nullptr);
     ASSERT_NE(zoom->command(), nullptr);
+#if defined(__APPLE__)
     EXPECT_EQ(zoom->shortcut_text(), "Cmd+1");
+#else
+    EXPECT_EQ(zoom->shortcut_text(), "Ctrl+1");
+#endif
     // act: the semantic activation of the row runs its command on the targeted chart
     EXPECT_TRUE(zoom->semantic_node().invoke("activate"));
     // assert: the row route reaches the presenter path with the targeted chart
@@ -1773,7 +1789,11 @@ TEST(StudioChartViewChecks, a_chart_shortcut_routes_through_the_window_registry)
     input.attach(*root);
     input.set_command_registry(&view->command_registry());
     // act: the primary accelerator arrives at the window, not at a menu row
+#if defined(__APPLE__)
     albor::Event key{.kind = albor::EventKind::KeyDown, .key = albor::Key::One, .modifiers = albor::Modifiers{.command = true}};
+#else
+    albor::Event key{.kind = albor::EventKind::KeyDown, .key = albor::Key::One, .modifiers = albor::Modifiers{.control = true}};
+#endif
     input.deliver(key);
     // assert: the controller claimed the accelerator and the command reached the presenter for the chart
     EXPECT_EQ(input.shortcut_invocations(), 1U);
@@ -1815,7 +1835,11 @@ TEST(StudioChartViewChecks, pointer_hover_retargets_the_chart_shortcut) {
     // act: move the pointer over the second chart and press the zoom accelerator
     albor::Event move{.kind = albor::EventKind::PointerMove, .position = albor::Point{.x = 100.0f, .y = 225.0f}};
     view->dispatch_event(move);
+#if defined(__APPLE__)
     albor::Event key{.kind = albor::EventKind::KeyDown, .key = albor::Key::One, .modifiers = albor::Modifiers{.command = true}};
+#else
+    albor::Event key{.kind = albor::EventKind::KeyDown, .key = albor::Key::One, .modifiers = albor::Modifiers{.control = true}};
+#endif
     input.deliver(key);
     // assert: the borrowed registry routes the accelerator and the pointer retargeted it to the second chart
     EXPECT_EQ(&view->command_registry(), &registry);
@@ -1854,7 +1878,11 @@ TEST(StudioChartViewChecks, pointer_moves_outside_the_panel_clamp_the_chart_targ
     // act: move above the panel and press the zoom accelerator
     albor::Event above{.kind = albor::EventKind::PointerMove, .position = albor::Point{.x = 100.0f, .y = -40.0f}};
     view->dispatch_event(above);
+#if defined(__APPLE__)
     albor::Event first{.kind = albor::EventKind::KeyDown, .key = albor::Key::One, .modifiers = albor::Modifiers{.command = true}};
+#else
+    albor::Event first{.kind = albor::EventKind::KeyDown, .key = albor::Key::One, .modifiers = albor::Modifiers{.control = true}};
+#endif
     input.deliver(first);
     // assert: the negative point clamps to the first chart
     EXPECT_EQ(invoked_index, 0U);
@@ -1862,7 +1890,11 @@ TEST(StudioChartViewChecks, pointer_moves_outside_the_panel_clamp_the_chart_targ
     // act: move below the panel and press the zoom accelerator again
     albor::Event below{.kind = albor::EventKind::PointerMove, .position = albor::Point{.x = 100.0f, .y = 340.0f}};
     view->dispatch_event(below);
+#if defined(__APPLE__)
     albor::Event second{.kind = albor::EventKind::KeyDown, .key = albor::Key::One, .modifiers = albor::Modifiers{.command = true}};
+#else
+    albor::Event second{.kind = albor::EventKind::KeyDown, .key = albor::Key::One, .modifiers = albor::Modifiers{.control = true}};
+#endif
     input.deliver(second);
     // assert: the point below the panel clamps to the last chart
     EXPECT_EQ(invoked_index, 1U);
@@ -1894,7 +1926,11 @@ TEST(StudioChartViewChecks, a_hidden_chart_panel_ignores_its_accelerator) {
     input.set_command_registry(&view->command_registry());
     // act: the chart panel leaves the visible tree and the accelerator arrives
     view->set_visible(false);
+#if defined(__APPLE__)
     albor::Event key{.kind = albor::EventKind::KeyDown, .key = albor::Key::One, .modifiers = albor::Modifiers{.command = true}};
+#else
+    albor::Event key{.kind = albor::EventKind::KeyDown, .key = albor::Key::One, .modifiers = albor::Modifiers{.control = true}};
+#endif
     input.deliver(key);
     // assert: the controller claims the key while the hidden panel runs no command
     EXPECT_EQ(input.shortcut_invocations(), 1U);
