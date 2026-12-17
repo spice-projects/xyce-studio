@@ -19,7 +19,7 @@ else()
     vcpkg_from_git(
         OUT_SOURCE_PATH SOURCE_PATH
         URL "https://github.com/AlborCore/albor.git"
-        REF 87ce1d0f5e20a433d1632ddfad2a67776f69aee5
+        REF b4c9a01510cf33628daa6e29f1b1ae9686763bfa
         HEAD_REF main
     )
 endif()

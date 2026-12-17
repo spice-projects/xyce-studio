@@ -2,6 +2,7 @@ import io
 import os
 import shutil
 import struct
+import sys
 import tempfile
 import time
 import unittest
@@ -156,11 +157,13 @@ class ChartsPanelChecks(unittest.TestCase):
             chart.click("open-context-menu")
             # assert: the open popup tree carries the menu card identity and the accelerator values
             expect(app.get_by_id("chart_menu")).to_exist()
+            # resolve the platform primary modifier the rows spell beside their labels
+            primary = "Cmd" if sys.platform == "darwin" else "Ctrl"
             zoom = app.get_by_id("chart_menu_zoom_to_fit")
             zoom.wait_for_exists()
-            expect(zoom).to_have_value("Cmd+1")
-            expect(app.get_by_id("chart_menu_autorange")).to_have_value("Cmd+2")
-            expect(app.get_by_id("chart_menu_zoom_abscissa_extent")).to_have_value("Cmd+0")
+            expect(zoom).to_have_value(f"{primary}+1")
+            expect(app.get_by_id("chart_menu_autorange")).to_have_value(f"{primary}+2")
+            expect(app.get_by_id("chart_menu_zoom_abscissa_extent")).to_have_value(f"{primary}+0")
             # act: expand the nested chart stack submenu through its semantic expand action
             submenu = app.get_by_id("chart_menu_chart")
             submenu.wait_for_exists()
