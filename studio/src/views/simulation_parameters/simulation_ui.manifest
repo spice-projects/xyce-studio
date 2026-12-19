@@ -25,7 +25,6 @@ record TranUi {
     schedule: string = "";
     fft: string = "";
     four: string = "";
-    measure: string = "";
     initial_conditions: string = "";
     replace_ground: bool = true;
     timeint_options: string = "";
@@ -45,7 +44,6 @@ record DcUi {
     points: string = "";
     list: string = "";
     data_table: string = "";
-    measure: string = "";
     initial_conditions: string = "";
     replace_ground: bool = true;
     nonlin_options: string = "";
@@ -58,7 +56,6 @@ record AcUi {
     start: string = "";
     end: string = "";
     data_table: string = "";
-    measure: string = "";
     replace_ground: bool = true;
     linsol_options: string = "";
 }

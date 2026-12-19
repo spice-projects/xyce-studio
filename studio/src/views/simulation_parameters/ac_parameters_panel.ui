@@ -15,10 +15,14 @@ component AcParametersPanel {
     inout property<AcUi> state;
     // the print state the dialog owns
     in property<PrintUi> print;
+    // the shared .MEASURE directives text the dialog owns
+    inout property<string> measures: "";
     // the AC sweep state the user changed
     signal state_changed(AcUi value);
     // the print state the user changed
     signal print_changed(PrintUi value);
+    // the shared measure text the user changed
+    signal measures_changed(string value);
     // the LINSOL-AC option rows the dialog owns
     in property<vector<OptionRow>> linsol_ac_rows: [];
     // the user changed an option row in its text editor
@@ -159,11 +163,11 @@ component AcParametersPanel {
                 }
 
                 MeasureSection {
-                    text: state.measure;
+                    text: measures;
                     placeholder: "e.g. .MEASURE AC vout_max MAX V(out)";
                     on_text_changed: {
-                        state.measure = value;
-                        state_changed(state);
+                        measures = value;
+                        measures_changed(value);
                     }
                 }
 
