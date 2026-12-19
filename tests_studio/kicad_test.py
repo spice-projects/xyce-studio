@@ -37,7 +37,7 @@ class KiCadPluginChecks(unittest.TestCase):
             env = {"XYCE_STUDIO_SCHEMATIC": str(missing)}
             with TestSession(launch(env=env), self.id()) as app:
                 # assert: the shell reports the failure and leaves nothing to run
-                expect(app.get_by_id("main_status")).to_have_name("Schematic netlist export failed")
+                expect(app.get_by_id("main_status")).to_have_name("Schematic netlist export failed: the schematic netlist could not be read")
                 expect(app.get_by_id("netlist_editor")).to_have_value("")
                 expect(app.get_by_id("main_run")).to_have_state("disabled")
 

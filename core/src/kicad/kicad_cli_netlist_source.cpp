@@ -5,6 +5,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -159,8 +160,7 @@ namespace
         // keep the parent pipe read ends out of the child process
         SetHandleInformation(out_read, HANDLE_FLAG_INHERIT, 0);
         SetHandleInformation(err_read, HANDLE_FLAG_INHERIT, 0);
-        // detect batch files — CreateProcessW cannot launch them directly without
-        // cmd.exe, and the auto-detect path mangles quoting via cmd.exe /S /C.
+        // detect batch files, which CreateProcessW cannot launch directly and must pass through cmd.exe
         const bool is_batch = [&] {
             if (args.empty())
                 return false;
@@ -246,8 +246,12 @@ bool KicadCliNetlistSource::has_backing_file() const {
 [[nodiscard]] std::filesystem::path KicadCliNetlistSource::working_directory() const { return m_project_dir; }
 
 std::tuple<bool, std::string> KicadCliNetlistSource::load_netlist() {
-    // check if the schematic changed since the last export
-    const auto last_modified = std::filesystem::last_write_time(m_schematic_path);
+    // read the schematic timestamp without throwing a filesystem exception
+    std::error_code timestamp_error;
+    const auto last_modified = std::filesystem::last_write_time(m_schematic_path, timestamp_error);
+    // fail with the schematic path and filesystem reason when the file cannot be read
+    if (timestamp_error)
+        throw std::runtime_error("failed to read schematic timestamp for '" + m_schematic_path.string() + "': " + timestamp_error.message());
     // re-export when never exported or when the schematic changed
     const bool needs_export = !m_has_exported || last_modified != m_last_export_time;
     // return the cached content when the schematic is unchanged
@@ -268,13 +272,15 @@ std::tuple<bool, std::string> KicadCliNetlistSource::load_netlist() {
     const int exit_code = run_kicad_cli(m_project_dir, args, stdout_text, stderr_text);
     // fail when the export did not complete successfully
     if (exit_code != 0) {
-        // log the failure with captured output
-        spdlog::error("kicad-cli netlist export failed ({}): {}", exit_code, stderr_text.empty() ? stdout_text : stderr_text);
+        // prefer stderr diagnostics and fall back to stdout and then a placeholder
+        const std::string diagnostic = !stderr_text.empty() ? stderr_text : (stdout_text.empty() ? "no output" : stdout_text);
+        // log the failure with the exit code and captured output
+        spdlog::error("kicad-cli netlist export failed ({}): {}", exit_code, diagnostic);
         // remove the temporary file
         std::error_code ec;
         std::filesystem::remove(output_path, ec);
-        // throw with the process output diagnostics
-        throw std::runtime_error("failed to export schematic netlist with kicad-cli: " + (stderr_text.empty() ? stdout_text : stderr_text));
+        // throw with the exit code and process output diagnostics
+        throw std::runtime_error("failed to export schematic netlist with kicad-cli (exit code " + std::to_string(exit_code) + "): " + diagnostic);
     }
     // read the exported netlist content
     std::ifstream file(output_path, std::ios::in);

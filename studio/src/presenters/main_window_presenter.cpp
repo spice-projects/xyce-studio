@@ -1,6 +1,10 @@
 #include "presenters/main_window_presenter.h"
 
 #include <algorithm>
+#include <exception>
+#include <optional>
+#include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 
@@ -19,6 +23,22 @@ namespace
 {
     // how many log lines the duplicate check remembers, which covers each repeated copy
     constexpr std::size_t RECENT_LOG_LINES = 64;
+
+    // load the source netlist and report a failure through the status bar instead of throwing
+    std::optional<std::tuple<bool, std::string>> load_netlist_or_report(NetlistSource& source, studio::MainWindowViewDef& view, const std::string_view failure_prefix) {
+        try {
+            // hand back the load result when the source succeeds
+            return source.load_netlist();
+        }
+        catch (const std::exception& error) {
+            // log the failure with its diagnostic
+            spdlog::error("{}: {}", failure_prefix, error.what());
+            // surface the failure prefix and diagnostic in the status bar
+            view.set_status_text(std::string(failure_prefix) + ": " + error.what());
+            // tell the caller to keep the previous state
+            return std::nullopt;
+        }
+    }
 
     // remove FILE= from every .PRINT directive, continuations included, so Xyce writes its output in the run directory
     std::string strip_print_file_options(const std::string_view content) {
@@ -216,21 +236,17 @@ void studio::MainWindowPresenter::set_on_netlist_opened(NetlistOpenedHandler han
 void studio::MainWindowPresenter::load_schematic() {
     // the schematic owns the netlist, so the editor refuses edits while it is shown
     m_view->set_netlist_read_only(true);
-    try {
-        // the source exports the schematic on demand
-        const auto [reloaded, content] = m_netlist_source->load_netlist();
+    // the source exports the schematic on demand
+    const auto loaded = load_netlist_or_report(*m_netlist_source, *m_view, "Schematic netlist export failed");
+    // a successful export becomes the editor content and the title
+    if (loaded) {
+        const auto [reloaded, content] = *loaded;
         // the export is the content the shell shows whether or not it reported a change
         (void)reloaded;
         // the editor follows the exported netlist
         update_netlist_editor_content(content, false);
         // the title names the schematic the netlist came from
         set_base_title(m_netlist_source->title());
-    }
-    catch (const std::exception& error) {
-        // a failed export keeps the previous content and says why
-        spdlog::error("Schematic netlist export failed: {}", error.what());
-        // the status bar reports the failure the shell absorbed
-        m_view->set_status_text("Schematic netlist export failed");
     }
     // the plugin mode locks the file actions whatever the content reports
     refresh_action_states();
@@ -241,7 +257,12 @@ void studio::MainWindowPresenter::reload_netlist_source() {
     if (m_netlist_source == nullptr)
         return;
     // the plugin source re-exports only when the schematic changed
-    const auto [reloaded, exported] = m_netlist_source->load_netlist();
+    const auto loaded = load_netlist_or_report(*m_netlist_source, *m_view, "Schematic netlist export failed");
+    // a failed export leaves the editor and the tabs untouched
+    if (!loaded)
+        return;
+    // the reloaded source carries whether the schematic changed and its exported content
+    const auto [reloaded, exported] = *loaded;
     // an unchanged schematic leaves the editor and the tabs untouched
     if (!reloaded)
         return;
@@ -266,13 +287,22 @@ void studio::MainWindowPresenter::on_open_file(const std::filesystem::path& path
         return;
     }
     // create an editor netlist source backed by the selected file, reading live editor text
-    m_netlist_source = std::make_unique<EditorNetlistSource>([this]() { return m_view->netlist_text(); }, path);
+    auto source = std::make_unique<EditorNetlistSource>([this]() { return m_view->netlist_text(); }, path);
+    // load the netlist content and report a failure without replacing the document
+    const auto loaded = load_netlist_or_report(*source, *m_view, "Netlist load failed");
+    // a failed load leaves the current document untouched
+    if (!loaded)
+        return;
+    // adopt the loaded file as the current source
+    m_netlist_source = std::move(source);
     // update the window title from the source
     set_base_title(m_netlist_source->title());
     // the netlist editor is now editable
     m_view->set_netlist_read_only(false);
-    // load the netlist content
-    const auto [reloaded, content] = m_netlist_source->load_netlist();
+    // the load result carries the content the editor receives
+    const auto [reloaded, content] = *loaded;
+    // the reload flag is not used by opening a fresh document
+    (void)reloaded;
     // set the editor content to the loaded netlist
     update_netlist_editor_content(content, false);
     // a new document starts from the configuration it declares, not the previous file's
@@ -303,12 +333,17 @@ void studio::MainWindowPresenter::on_save() {
         std::filesystem::path target = path.value();
         if (target.extension().empty())
             target += ".cir";
+        // build the replacement source for the chosen file
+        auto source = std::make_unique<EditorNetlistSource>([this]() { return m_view->netlist_text(); }, target);
+        // consume the file seed now, which the first load would otherwise take instead of later edits
+        const auto loaded = load_netlist_or_report(*source, *m_view, "Netlist load failed");
+        // a failed load leaves the document and source unchanged
+        if (!loaded)
+            return;
         // rebind the source to the chosen file so later saves write in place
-        m_netlist_source = std::make_unique<EditorNetlistSource>([this]() { return m_view->netlist_text(); }, target);
+        m_netlist_source = std::move(source);
         // the chosen file becomes the window title (clears the dirty marker)
         set_base_title(m_netlist_source->title());
-        // consume the file seed now, which the first load would otherwise take instead of later edits
-        static_cast<void>(m_netlist_source->load_netlist());
     }
     // save content in the netlist source
     m_netlist_source->save_netlist();
@@ -345,25 +380,18 @@ void studio::MainWindowPresenter::run_simulation() {
         // exit
         return;
     }
-    // the netlist content the run describes
-    std::string content;
-    try {
-        // load the source, which reports whether the schematic changed
-        const auto [reloaded, exported] = m_netlist_source->load_netlist();
-        // a reloaded export replaces the editor body before the run describes it
-        if (reloaded)
-            seed_from_source(exported);
-        // the editor is the document the user configured, so accepted directives reach the run
-        content = document_text(exported);
-    }
-    catch (const std::exception& error) {
-        // a failed export refuses the run instead of ending the process
-        spdlog::error("Schematic netlist export failed: {}", error.what());
-        // the status bar reports the failure the shell absorbed
-        m_view->set_status_text("Schematic netlist export failed");
-        // exit without launching
+    // load the source, reporting a failed export instead of ending the process
+    const auto loaded = load_netlist_or_report(*m_netlist_source, *m_view, "Schematic netlist export failed");
+    // a failed export refuses the run without launching
+    if (!loaded)
         return;
-    }
+    // the load result carries whether a reload happened and the exported content
+    const auto [reloaded, exported] = *loaded;
+    // a reloaded export replaces the editor body before the run describes it
+    if (reloaded)
+        seed_from_source(exported);
+    // the editor is the document the user configured, so accepted directives reach the run
+    const std::string content = document_text(exported);
     // guard against an editor that holds no netlist content
     if (content.empty()) {
         // update the statusbar
@@ -635,11 +663,19 @@ bool studio::MainWindowPresenter::copy_output_to_destination(const PrintOutputCo
 }
 
 const SimulationConfig& studio::MainWindowPresenter::prepare_simulation_parameters() {
-    // load the source, which reports whether the schematic changed
-    const auto [reloaded, exported] = m_netlist_source->load_netlist();
-    // a reloaded export replaces the editor body before the dialog reads it
-    if (reloaded)
-        seed_from_source(exported);
+    // load the source, reporting a failed export instead of throwing into the dialog callback
+    const auto loaded = load_netlist_or_report(*m_netlist_source, *m_view, "Schematic netlist export failed");
+    // the exported content the dialog falls back to when the source did not load
+    std::string exported;
+    // a successful load replaces the editor body before the dialog reads it
+    if (loaded) {
+        const auto [reloaded, exported_content] = *loaded;
+        // remember the exported netlist the dialog describes
+        exported = exported_content;
+        // a reloaded export replaces the editor body before the dialog reads it
+        if (reloaded)
+            seed_from_source(exported_content);
+    }
     // the editor is the document the dialog describes, so accepted directives survive a source that did not reload
     const std::string content = document_text(exported);
     // split the managed directives out of the netlist body, which the accepted configuration rebuilds
