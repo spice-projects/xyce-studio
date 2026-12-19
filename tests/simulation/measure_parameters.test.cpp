@@ -715,3 +715,27 @@ TEST(MeasureEntryChecks, trig_targ_round_trips_default_val_and_from_to) {
     ASSERT_TRUE(result.has_value());
     ASSERT_EQ(result->to_xyce_statement(), statement);
 }
+
+TEST(MeasureEntryChecks, noise_measure_round_trips) {
+    // arrange
+    const std::string statement = ".MEASURE NOISE nmax MAX ONOISE";
+    // act
+    const auto result = MeasureEntry::from_xyce_statement(statement);
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result->analysis_type, "NOISE");
+    ASSERT_EQ(result->to_xyce_statement(), statement);
+}
+
+TEST(MeasureEntryChecks, meas_noise_synonym_parses) {
+    // arrange
+    const std::string statement = ".MEAS NOISE nmax MAX ONOISE";
+    // act
+    const auto result = MeasureEntry::from_xyce_statement(statement);
+    // assert
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result->analysis_type, "NOISE");
+    ASSERT_EQ(result->result_name, "nmax");
+    ASSERT_EQ(result->measure_type, "MAX");
+    ASSERT_EQ(result->variable, "ONOISE");
+}

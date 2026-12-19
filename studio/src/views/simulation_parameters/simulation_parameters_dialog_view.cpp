@@ -657,8 +657,6 @@ namespace
         // the ground flag and the initial conditions are global to the run
         tran.replace_ground = current.replace_ground;
         tran.initial_conditions = current.ic_parameters.to_line();
-        // the measure directives are global to the run
-        tran.measure = join_with(current.measures, "\n");
         // a transient analysis fills the timing fields and the companion sections
         if (const auto* stored = std::get_if<TransientSimulationParameters>(&current.analysis)) {
             // the timing fields the netlist carries
@@ -861,8 +859,6 @@ namespace
         // the ground flag and the initial conditions are global to the run
         dc.replace_ground = current.replace_ground;
         dc.initial_conditions = current.ic_parameters.to_line();
-        // the measure directives are global to the run
-        dc.measure = join_with(current.measures, "\n");
         // a DC analysis fills the sweep fields and the companion sections
         if (const auto* stored = std::get_if<DCSimulationParameters>(&current.analysis)) {
             // the sweep mode is the combo position
@@ -946,8 +942,6 @@ namespace
     void seed_ac(const SimulationConfig& current, albor::AcUi& ac, albor::PrintUi& print) {
         // the ground flag is global to the run
         ac.replace_ground = current.replace_ground;
-        // the measure directives are global to the run
-        ac.measure = join_with(current.measures, "\n");
         // an AC analysis fills the sweep fields and the companion sections
         if (const auto* stored = std::get_if<AcSimulationParameters>(&current.analysis)) {
             // the sweep mode is the combo position
@@ -1339,6 +1333,8 @@ void studio::AlborSimulationParametersDialogView::show(const SimulationConfig& c
         m_theme->set_scheme_changed_handler([this](const albor::ColorScheme) { apply_sidebar_inks(); });
     // the tab the configured analysis lives on is the one the dialog opens
     m_root->set_selected_tab(tab_for(current));
+    // the measure directives are global to the run and shared by every analysis tab
+    m_root->set_measures(join_with(current.measures, "\n"));
     // every panel starts from its own record, so switching analyses never loses a value
     albor::TranUi tran;
     albor::PrintUi tran_print;
@@ -1608,6 +1604,9 @@ SimulationConfig studio::AlborSimulationParametersDialogView::build_config() con
     SimulationConfig config = m_seed;
     // the selected tab names the analysis the fields describe
     const int tab = m_root != nullptr ? m_root->selected_tab() : 0;
+    // the shared measure text applies to every analysis tab
+    if (m_root != nullptr)
+        config.measures = split_measure_lines(m_root->measures());
     // the operating point replaces the analysis variant and keeps the companion sections
     if (tab == 0) {
         // the panel state builds the analysis
@@ -1627,10 +1626,9 @@ SimulationConfig studio::AlborSimulationParametersDialogView::build_config() con
         config.analysis = build_dc(m_root->dc(), m_root->dc_sweeps(), m_root->dc_print(), m_root->pce(), m_root->pce_rows(), m_root->pce_print(), m_seed);
         // the stored spelling is what the run reports
         config.analysis_type = "DC";
-        // the tab owns the ground flag, initial conditions, and measures
+        // the tab owns the ground flag and initial conditions
         config.replace_ground = m_root->dc().replace_ground;
         config.ic_parameters = ICParameters::from_line(m_root->dc().initial_conditions);
-        config.measures = split_measure_lines(m_root->dc().measure);
         // the NONLIN package is the option card the DC panel edits
         config.options.nonlin = apply_option_rows(m_root->nonlin_rows());
         return config;
@@ -1641,10 +1639,9 @@ SimulationConfig studio::AlborSimulationParametersDialogView::build_config() con
         config.analysis = build_transient(m_root->tran(), m_root->tran_print(), m_root->pce(), m_root->pce_rows(), m_root->pce_print(), m_seed);
         // the stored spelling is what the run reports
         config.analysis_type = "TRAN";
-        // the tab owns the ground flag, initial conditions, and measures
+        // the tab owns the ground flag and initial conditions
         config.replace_ground = m_root->tran().replace_ground;
         config.ic_parameters = ICParameters::from_line(m_root->tran().initial_conditions);
-        config.measures = split_measure_lines(m_root->tran().measure);
         // the five transient packages are the cards the panel edits
         config.options.timeint = apply_option_rows(m_root->timeint_rows());
         config.options.nonlin_tran = apply_option_rows(m_root->nonlin_tran_rows());
@@ -1659,9 +1656,8 @@ SimulationConfig studio::AlborSimulationParametersDialogView::build_config() con
         config.analysis = build_ac(m_root->ac(), m_root->ac_print(), m_seed);
         // the stored spelling is what the run reports
         config.analysis_type = "AC";
-        // the tab owns the ground flag and measures
+        // the tab owns the ground flag
         config.replace_ground = m_root->ac().replace_ground;
-        config.measures = split_measure_lines(m_root->ac().measure);
         // the LINSOL-AC package is the option card the AC panel edits
         config.options.linsol_ac = apply_option_rows(m_root->linsol_ac_rows());
         return config;

@@ -93,7 +93,7 @@ xyce_studio_ui_component(simulation_parameters/transient_parameters_panel IMPORT
 xyce_studio_ui_component(simulation_parameters/dc_parameters_panel IMPORTS "dc_sweep_row_editor.ui" "form_label.ui" "ground_replace_row.ui" "ic_section.ui" "measure_section.ui" "option_package_card.ui" "pce_section.ui" "print_section.ui" "sweep_mode_row.ui" --manifest "${SIMULATION_MANIFEST}")
 xyce_studio_ui_component(simulation_parameters/ac_parameters_panel IMPORTS "form_label.ui" "ground_replace_row.ui" "measure_section.ui" "option_package_card.ui" "print_section.ui" "sweep_mode_row.ui" --manifest "${SIMULATION_MANIFEST}")
 xyce_studio_ui_component(simulation_parameters/op_parameters_panel IMPORTS "form_label.ui" "ground_replace_row.ui" "ic_section.ui" "option_package_card.ui" "print_section.ui" --manifest "${SIMULATION_MANIFEST}")
-xyce_studio_ui_component(simulation_parameters/noise_parameters_panel IMPORTS "form_label.ui" "ground_replace_row.ui" "print_section.ui" --manifest "${SIMULATION_MANIFEST}")
+xyce_studio_ui_component(simulation_parameters/noise_parameters_panel IMPORTS "form_label.ui" "ground_replace_row.ui" "measure_section.ui" "print_section.ui" --manifest "${SIMULATION_MANIFEST}")
 xyce_studio_ui_component(simulation_parameters/hb_parameters_panel IMPORTS "form_label.ui" "ground_replace_row.ui" "print_section.ui" --manifest "${SIMULATION_MANIFEST}")
 xyce_studio_ui_component(simulation_parameters/lin_parameters_panel IMPORTS "form_label.ui" "ground_replace_row.ui" "print_section.ui" "sweep_mode_row.ui" --manifest "${SIMULATION_MANIFEST}")
 

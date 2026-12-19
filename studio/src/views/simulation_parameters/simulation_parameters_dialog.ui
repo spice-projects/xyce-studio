@@ -13,6 +13,8 @@ import "transient_parameters_panel.ui";
 component SimulationParametersDialog {
     // the selected analysis tab, in the order OP, DC, TRAN, AC, NOISE, HB, LIN
     inout property<int> selected_tab: 0;
+    // the shared .MEASURE / .MEAS directives text the analysis panels edit
+    inout property<string> measures: "";
 
     // the ink an idle sidebar row reads with, which the installed theme names
     in property<color> sidebar_label_color: #000000;
@@ -214,6 +216,10 @@ component SimulationParametersDialog {
                                 sweeps: dc_sweeps;
                                 sweeps_empty: dc_sweeps_empty;
                                 print: dc_print;
+                                measures: measures;
+                                on_measures_changed: {
+                                    measures = value;
+                                }
                                 nonlin_rows: nonlin_rows;
                                 pce: pce;
                                 pce_print: pce_print;
@@ -291,6 +297,10 @@ component SimulationParametersDialog {
                             TransientParametersPanel {
                                 state: tran;
                                 print: tran_print;
+                                measures: measures;
+                                on_measures_changed: {
+                                    measures = value;
+                                }
                                 timeint_rows: timeint_rows;
                                 nonlin_tran_rows: nonlin_tran_rows;
                                 loca_rows: loca_rows;
@@ -363,6 +373,10 @@ component SimulationParametersDialog {
                             AcParametersPanel {
                                 state: ac;
                                 print: ac_print;
+                                measures: measures;
+                                on_measures_changed: {
+                                    measures = value;
+                                }
                                 linsol_ac_rows: linsol_ac_rows;
                                 on_state_changed: {
                                     ac = value;
@@ -412,6 +426,10 @@ component SimulationParametersDialog {
                             NoiseParametersPanel {
                                 state: noise;
                                 print: noise_print;
+                                measures: measures;
+                                on_measures_changed: {
+                                    measures = value;
+                                }
                                 on_state_changed: {
                                     noise = value;
                                 }

@@ -18,6 +18,8 @@ component DcParametersPanel {
     inout property<DcUi> state;
     // the print state the dialog owns
     in property<PrintUi> print;
+    // the shared .MEASURE directives text the dialog owns
+    inout property<string> measures: "";
     // the PCE state the dialog owns
     inout property<PceUi> pce;
     // the PCE print state the dialog owns
@@ -30,6 +32,8 @@ component DcParametersPanel {
     signal state_changed(DcUi value);
     // the print state the user changed
     signal print_changed(PrintUi value);
+    // the shared measure text the user changed
+    signal measures_changed(string value);
     // the NONLIN option rows the dialog owns
     in property<vector<OptionRow>> nonlin_rows: [];
     // the LOCA option rows the dialog owns
@@ -176,11 +180,11 @@ component DcParametersPanel {
                 }
 
                 MeasureSection {
-                    text: state.measure;
+                    text: measures;
                     placeholder: "e.g. .MEASURE DC vout_max MAX V(out)";
                     on_text_changed: {
-                        state.measure = value;
-                        state_changed(state);
+                        measures = value;
+                        measures_changed(value);
                     }
                 }
 

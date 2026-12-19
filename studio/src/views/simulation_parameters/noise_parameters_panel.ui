@@ -5,6 +5,7 @@ import simulation_ui;
 import "form_label.ui";
 
 import "ground_replace_row.ui";
+import "measure_section.ui";
 import "print_section.ui";
 
 component NoiseParametersPanel {
@@ -12,10 +13,14 @@ component NoiseParametersPanel {
     inout property<NoiseUi> state;
     // the print state the dialog owns
     in property<PrintUi> print;
+    // the shared .MEASURE directives text the dialog owns
+    inout property<string> measures: "";
     // the noise state the user changed
     signal state_changed(NoiseUi value);
     // the print state the user changed
     signal print_changed(PrintUi value);
+    // the shared measure text the user changed
+    signal measures_changed(string value);
 
     Column {
         spacing: 10px;
@@ -244,6 +249,15 @@ component NoiseParametersPanel {
                                 }
                             }
                         }
+                    }
+                }
+
+                MeasureSection {
+                    text: measures;
+                    placeholder: "e.g. .MEASURE NOISE vout_max MAX ONOISE";
+                    on_text_changed: {
+                        measures = value;
+                        measures_changed(value);
                     }
                 }
 
