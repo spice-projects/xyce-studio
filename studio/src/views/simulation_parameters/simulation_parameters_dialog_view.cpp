@@ -29,6 +29,7 @@
 #include "simulation/ic_parameters.h"
 #include "simulation/lin_simulation_parameters.h"
 #include "simulation/measure_parameters.h"
+#include "simulation/nodeset_parameters.h"
 #include "simulation/noise_simulation_parameters.h"
 #include "simulation/op_simulation_parameters.h"
 #include "simulation/option_catalog.h"
@@ -652,11 +653,53 @@ namespace
         return options;
     }
 
+    // parse the nodeset text into entries
+    [[nodiscard]] std::vector<NodesetEntry> parse_nodeset_text(std::string_view text) {
+        // the entries the tokens describe
+        std::vector<NodesetEntry> entries;
+        // the tokens are space separated V(node)=value pairs
+        for (std::string& token : tokenize_owned(text)) {
+            // the equals sign separates the node from the value
+            const std::size_t equals = token.find('=');
+            // a token without an equals sign names no pair
+            if (equals == std::string::npos)
+                continue;
+            // the node is what precedes the equals sign
+            std::string node = trim(std::string_view(token).substr(0, equals));
+            // a V(node) spelling stores the inner node, which is what the serializer takes
+            if (node.size() >= 3 && node.front() == 'V' && node.back() == ')')
+                node = node.substr(2, node.size() - 3);
+            // the value is what follows the equals sign
+            const std::string value = trim(std::string_view(token).substr(equals + 1));
+            // both halves must carry a value
+            if (!node.empty() && !value.empty())
+                entries.emplace_back(node, value);
+        }
+        return entries;
+    }
+
+    // format the nodeset entries as the tokens the field edits
+    [[nodiscard]] std::string format_nodeset_text(const std::vector<NodesetEntry>& entries) {
+        // the tokens the editor shows
+        std::vector<std::string> tokens;
+        // every entry is one pair
+        for (const NodesetEntry& entry : entries) {
+            // a bare voltage node name keeps its spelling
+            if (!entry.node.empty() && (entry.node[0] == 'V' || entry.node[0] == 'v'))
+                tokens.push_back(entry.node + "=" + entry.voltage);
+            // every other node takes the V(node) form the directive uses
+            else
+                tokens.push_back("V(" + entry.node + ")=" + entry.voltage);
+        }
+        return join_with(tokens, " ");
+    }
+
     // seed the transient panel from the configuration a run uses
     void seed_transient(const SimulationConfig& current, albor::TranUi& tran, albor::PrintUi& print) {
         // the ground flag and the initial conditions are global to the run
         tran.replace_ground = current.replace_ground;
         tran.initial_conditions = current.ic_parameters.to_line();
+        tran.nodeset = format_nodeset_text(current.nodeset_parameters.entries());
         // a transient analysis fills the timing fields and the companion sections
         if (const auto* stored = std::get_if<TransientSimulationParameters>(&current.analysis)) {
             // the timing fields the netlist carries
@@ -706,47 +749,6 @@ namespace
             return "";
         // the model entry is the stored spelling
         return PRINT_FORMATS[static_cast<std::size_t>(index)];
-    }
-
-    // parse the nodeset text into entries
-    [[nodiscard]] std::vector<NodesetEntry> parse_nodeset_text(std::string_view text) {
-        // the entries the tokens describe
-        std::vector<NodesetEntry> entries;
-        // the tokens are space separated V(node)=value pairs
-        for (std::string& token : tokenize_owned(text)) {
-            // the equals sign separates the node from the value
-            const std::size_t equals = token.find('=');
-            // a token without an equals sign names no pair
-            if (equals == std::string::npos)
-                continue;
-            // the node is what precedes the equals sign
-            std::string node = trim(std::string_view(token).substr(0, equals));
-            // a V(node) spelling stores the inner node, which is what the serializer takes
-            if (node.size() >= 3 && node.front() == 'V' && node.back() == ')')
-                node = node.substr(2, node.size() - 3);
-            // the value is what follows the equals sign
-            const std::string value = trim(std::string_view(token).substr(equals + 1));
-            // both halves must carry a value
-            if (!node.empty() && !value.empty())
-                entries.emplace_back(node, value);
-        }
-        return entries;
-    }
-
-    // format the nodeset entries as the tokens the field edits
-    [[nodiscard]] std::string format_nodeset_text(const std::vector<NodesetEntry>& entries) {
-        // the tokens the editor shows
-        std::vector<std::string> tokens;
-        // every entry is one pair
-        for (const NodesetEntry& entry : entries) {
-            // a bare voltage node name keeps its spelling
-            if (!entry.node.empty() && (entry.node[0] == 'V' || entry.node[0] == 'v'))
-                tokens.push_back(entry.node + "=" + entry.voltage);
-            // every other node takes the V(node) form the directive uses
-            else
-                tokens.push_back("V(" + entry.node + ")=" + entry.voltage);
-        }
-        return join_with(tokens, " ");
     }
 
     // parse the device noise operators, one per line
@@ -859,6 +861,7 @@ namespace
         // the ground flag and the initial conditions are global to the run
         dc.replace_ground = current.replace_ground;
         dc.initial_conditions = current.ic_parameters.to_line();
+        dc.nodeset = format_nodeset_text(current.nodeset_parameters.entries());
         // a DC analysis fills the sweep fields and the companion sections
         if (const auto* stored = std::get_if<DCSimulationParameters>(&current.analysis)) {
             // the sweep mode is the combo position
@@ -1001,6 +1004,7 @@ namespace
         // the ground flag and the initial conditions are global to the run
         op.replace_ground = current.replace_ground;
         op.initial_conditions = current.ic_parameters.to_line();
+        op.nodeset = format_nodeset_text(current.nodeset_parameters.entries());
         // an operating point analysis fills the save fields and the companion sections
         if (const auto* stored = std::get_if<OpSimulationParameters>(&current.analysis)) {
             // the save fields
@@ -1008,8 +1012,6 @@ namespace
             op.save_type_index = choice_index(SAVE_TYPES, stored->save_type);
             op.save_file = stored->save_file;
             op.save_level_index = choice_index(SAVE_LEVELS, stored->save_level);
-            // the convergence hints are edited as text
-            op.nodeset = format_nodeset_text(stored->nodeset_entries);
             // the managed option package is edited as key=value lines
             op.nonlin_options = format_key_values(current.options.nonlin);
             // the structured print wins, and the legacy fields are the fallback
@@ -1046,7 +1048,7 @@ namespace
         // the print card builds the structured print
         std::optional<PrintParameters> print_parameters = build_print(print, true, true, true, "DC", {});
         // the legacy OP fields mirror the same print
-        return OpSimulationParameters(print.enabled, print.all_nodes, print.all_currents, tokenize_owned(print.specific_variables), print_format_text(print.format_index), strip_outer_quotes(print.output_file), op.save_enabled, SAVE_TYPES[static_cast<std::size_t>(type_index)], op.save_file, parse_nodeset_text(op.nodeset), std::move(print_parameters), SAVE_LEVELS[static_cast<std::size_t>(level_index)]);
+        return OpSimulationParameters(print.enabled, print.all_nodes, print.all_currents, tokenize_owned(print.specific_variables), print_format_text(print.format_index), strip_outer_quotes(print.output_file), op.save_enabled, SAVE_TYPES[static_cast<std::size_t>(type_index)], op.save_file, std::move(print_parameters), SAVE_LEVELS[static_cast<std::size_t>(level_index)]);
     }
 
     // seed the noise panel from the configuration a run uses
@@ -1616,6 +1618,7 @@ SimulationConfig studio::AlborSimulationParametersDialogView::build_config() con
         // the tab owns the ground flag and the initial conditions
         config.replace_ground = m_root->op().replace_ground;
         config.ic_parameters = ICParameters::from_line(m_root->op().initial_conditions);
+        config.nodeset_parameters = NodesetParameters(parse_nodeset_text(m_root->op().nodeset));
         // the NONLIN package is the option card the OP panel edits
         config.options.nonlin = apply_option_rows(m_root->nonlin_rows());
         return config;
@@ -1629,6 +1632,7 @@ SimulationConfig studio::AlborSimulationParametersDialogView::build_config() con
         // the tab owns the ground flag and initial conditions
         config.replace_ground = m_root->dc().replace_ground;
         config.ic_parameters = ICParameters::from_line(m_root->dc().initial_conditions);
+        config.nodeset_parameters = NodesetParameters(parse_nodeset_text(m_root->dc().nodeset));
         // the NONLIN package is the option card the DC panel edits
         config.options.nonlin = apply_option_rows(m_root->nonlin_rows());
         return config;
@@ -1642,6 +1646,7 @@ SimulationConfig studio::AlborSimulationParametersDialogView::build_config() con
         // the tab owns the ground flag and initial conditions
         config.replace_ground = m_root->tran().replace_ground;
         config.ic_parameters = ICParameters::from_line(m_root->tran().initial_conditions);
+        config.nodeset_parameters = NodesetParameters(parse_nodeset_text(m_root->tran().nodeset));
         // the five transient packages are the cards the panel edits
         config.options.timeint = apply_option_rows(m_root->timeint_rows());
         config.options.nonlin_tran = apply_option_rows(m_root->nonlin_tran_rows());
@@ -1708,6 +1713,21 @@ void studio::AlborSimulationParametersDialogView::accept() {
     if (ic_text.find_first_not_of(" \t\r\n") != std::string::npos && ICParameters::from_line(ic_text).to_line().empty()) {
         // the error keeps the dialog open for corrections
         show_error("Invalid initial conditions");
+        return;
+    }
+    // the raw nodeset line the selected tab edits
+    std::string nodeset_text;
+    // only the analyses with a nodeset section validate one
+    if (const int tab = m_root->selected_tab(); tab == 0)
+        nodeset_text = m_root->op().nodeset;
+    else if (tab == 1)
+        nodeset_text = m_root->dc().nodeset;
+    else if (tab == 2)
+        nodeset_text = m_root->tran().nodeset;
+    // a nodeset line that parses to nothing is refused, so the typed text is never dropped
+    if (nodeset_text.find_first_not_of(" \t\r\n") != std::string::npos && parse_nodeset_text(nodeset_text).empty()) {
+        // the error keeps the dialog open for corrections
+        show_error("Invalid nodeset");
         return;
     }
     // construct the configuration the selected tab builds

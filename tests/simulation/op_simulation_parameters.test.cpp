@@ -7,51 +7,7 @@
 #include "netlist/netlist.h"
 #include "simulation/op_simulation_parameters.h"
 
-// ========================================================================================
-// NodesetEntry
-// ========================================================================================
-
-TEST(NodesetEntryChecks, create_nodeset_entry) {
-    // arrange
-    const NodesetEntry entry("V1", "5");
-    // act/assert
-    ASSERT_EQ(entry.node, "V1");
-    ASSERT_EQ(entry.voltage, "5");
-}
-
-TEST(NodesetEntryChecks, equality_operator_equal) {
-    // arrange
-    const NodesetEntry entry1("V1", "5");
-    const NodesetEntry entry2("V1", "5");
-    // act
-    const bool result = entry1 == entry2;
-    // assert
-    ASSERT_TRUE(result);
-}
-
-TEST(NodesetEntryChecks, equality_operator_different_node) {
-    // arrange
-    const NodesetEntry entry1("V1", "5");
-    const NodesetEntry entry2("V2", "5");
-    // act
-    const bool result = entry1 == entry2;
-    // assert
-    ASSERT_FALSE(result);
-}
-
-TEST(NodesetEntryChecks, equality_operator_different_voltage) {
-    // arrange
-    const NodesetEntry entry1("V1", "5");
-    const NodesetEntry entry2("V1", "3.3");
-    // act
-    const bool result = entry1 == entry2;
-    // assert
-    ASSERT_FALSE(result);
-}
-
-// ========================================================================================
 // from_xyce_directives
-// ========================================================================================
 
 TEST(OpSimulationParametersChecks, parses_op_directive) {
     // arrange / act
@@ -72,18 +28,6 @@ TEST(OpSimulationParametersChecks, parses_print_dc_directive) {
     ASSERT_EQ(result->print_parameters->output_variables[1], "I(*)");
 }
 
-TEST(OpSimulationParametersChecks, parses_nodeset_directives) {
-    // arrange / act
-    const auto result = OpSimulationParameters::from_xyce_directives({".OP", ".NODESET V1=5 V2=3.3"});
-    // assert
-    ASSERT_TRUE(result.has_value());
-    ASSERT_EQ(result->nodeset_entries.size(), 2);
-    ASSERT_EQ(result->nodeset_entries[0].node, "V1");
-    ASSERT_EQ(result->nodeset_entries[0].voltage, "5");
-    ASSERT_EQ(result->nodeset_entries[1].node, "V2");
-    ASSERT_EQ(result->nodeset_entries[1].voltage, "3.3");
-}
-
 TEST(OpSimulationParametersChecks, no_op_directive_returns_none) {
     // arrange
     const std::vector<std::string> directives = {".TRAN 1u 1m"};
@@ -95,7 +39,7 @@ TEST(OpSimulationParametersChecks, no_op_directive_returns_none) {
 
 TEST(OpSimulationParametersChecks, generates_op_directive_default) {
     // arrange
-    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", {}, std::nullopt);
+    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", std::nullopt);
     // act
     const auto directives = params.to_xyce_directives(NetlistTopology{});
     // assert
@@ -105,7 +49,7 @@ TEST(OpSimulationParametersChecks, generates_op_directive_default) {
 
 TEST(OpSimulationParametersChecks, generates_print_dc_directive) {
     // arrange
-    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", {}, PrintParameters("DC", "", "", {"V(1)", "I(V1)"}, {}));
+    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", PrintParameters("DC", "", "", {"V(1)", "I(V1)"}, {}));
     // act
     const auto directives = params.to_xyce_directives(NetlistTopology{});
     // assert
@@ -116,7 +60,7 @@ TEST(OpSimulationParametersChecks, generates_print_dc_directive) {
 
 TEST(OpSimulationParametersChecks, generates_save_directive) {
     // arrange
-    const OpSimulationParameters params(false, false, false, {}, "", "", true, "IC", "test.ic", {}, std::nullopt);
+    const OpSimulationParameters params(false, false, false, {}, "", "", true, "IC", "test.ic", std::nullopt);
     // act
     const auto directives = params.to_xyce_directives(NetlistTopology{});
     // assert
@@ -125,22 +69,10 @@ TEST(OpSimulationParametersChecks, generates_save_directive) {
     ASSERT_EQ(directives[1], ".SAVE TYPE=IC FILE=test.ic");
 }
 
-TEST(OpSimulationParametersChecks, generates_nodeset_directive) {
-    // arrange
-    const std::vector<NodesetEntry> nodeset_entries = {NodesetEntry("out", "1.2")};
-    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", nodeset_entries, std::nullopt);
-    // act
-    const auto directives = params.to_xyce_directives(NetlistTopology{});
-    // assert
-    ASSERT_EQ(directives.size(), 2);
-    ASSERT_EQ(directives[0], ".OP");
-    ASSERT_EQ(directives[1], ".NODESET V(out)=1.2");
-}
-
 TEST(OpSimulationParametersChecks, generates_generic_wildcards_via_print_parameters) {
     // arrange
     const PrintParameters print_params("DC", "", "", {"V(*)", "I(*)", "P(*)"}, {});
-    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", {}, print_params);
+    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", print_params);
     // act
     const auto directives = params.to_xyce_directives(NetlistTopology{});
     // assert
@@ -159,7 +91,7 @@ TEST(OpSimulationParametersChecks, generates_generic_wildcards_via_print_paramet
 TEST(OpSimulationParametersChecks, generates_bjt_lead_wildcards_via_print_parameters) {
     // arrange
     const PrintParameters print_params("DC", "", "", {"IB(*)", "IC(*)", "IE(*)", "IS(*)"}, {});
-    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", {}, print_params);
+    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", print_params);
     // act
     const auto directives = params.to_xyce_directives(NetlistTopology{});
     // assert
@@ -179,7 +111,7 @@ TEST(OpSimulationParametersChecks, generates_bjt_lead_wildcards_via_print_parame
 TEST(OpSimulationParametersChecks, generates_fet_lead_wildcards_via_print_parameters) {
     // arrange
     const PrintParameters print_params("DC", "", "", {"IB(*)", "ID(*)", "IG(*)", "IS(*)"}, {});
-    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", {}, print_params);
+    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", print_params);
     // act
     const auto directives = params.to_xyce_directives(NetlistTopology{});
     // assert
@@ -211,7 +143,7 @@ TEST(OpSimulationParametersChecks, w_star_normalizes_to_p_star_on_parse) {
 TEST(OpSimulationParametersChecks, print_parameters_round_trip) {
     // arrange
     const PrintParameters print_params("DC", "", "", {"V(*)", "I(*)", "P(*)", "IB(*)", "IC(*)", "IE(*)", "IS(*)", "ID(*)", "IG(*)"}, {});
-    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", {}, print_params);
+    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", print_params);
     // act
     const auto directives = params.to_xyce_directives(NetlistTopology{});
     std::vector<std::string> reparsed_directives = {".OP"};
@@ -227,7 +159,7 @@ TEST(OpSimulationParametersChecks, print_parameters_round_trip) {
 TEST(OpSimulationParametersChecks, print_parameters_emits_print_dc_directive) {
     // arrange
     const PrintParameters print_params("DC", "", "", {"V(*)"}, {});
-    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", {}, print_params);
+    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", print_params);
     // act
     const auto directives = params.to_xyce_directives(NetlistTopology{});
     // assert
@@ -243,13 +175,11 @@ TEST(OpSimulationParametersChecks, print_parameters_emits_print_dc_directive) {
     ASSERT_FALSE(has_print_tran);
 }
 
-// ========================================================================================
 // to_xyce_directives
-// ========================================================================================
 
 TEST(OpSimulationParametersChecks, generates_op_directive) {
     // arrange
-    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", {}, std::nullopt);
+    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", std::nullopt);
     // act
     const auto directives = params.to_xyce_directives(NetlistTopology{});
     // assert
@@ -259,7 +189,7 @@ TEST(OpSimulationParametersChecks, generates_op_directive) {
 
 TEST(OpSimulationParametersChecks, generates_print_dc_directive_with_wildcards) {
     // arrange
-    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", {}, PrintParameters("DC", "", "", {"V(*)", "I(*)"}, {}));
+    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", PrintParameters("DC", "", "", {"V(*)", "I(*)"}, {}));
     // act
     const auto directives = params.to_xyce_directives(NetlistTopology{});
     // assert
@@ -268,26 +198,12 @@ TEST(OpSimulationParametersChecks, generates_print_dc_directive_with_wildcards) 
     ASSERT_EQ(directives[1], ".PRINT DC V(*) I(*)");
 }
 
-TEST(OpSimulationParametersChecks, generates_nodeset_directives) {
-    // arrange
-    const OpSimulationParameters params(false, false, false, {}, "", "", false, "", "", {NodesetEntry("V1", "5"), NodesetEntry("V2", "3.3")}, std::nullopt);
-    // act
-    const auto directives = params.to_xyce_directives(NetlistTopology{});
-    // assert
-    ASSERT_EQ(directives.size(), 3);
-    ASSERT_EQ(directives[0], ".OP");
-    ASSERT_EQ(directives[1], ".NODESET V1=5");
-    ASSERT_EQ(directives[2], ".NODESET V2=3.3");
-}
-
-// ========================================================================================
 // equality operator
-// ========================================================================================
 
 TEST(OpSimulationParametersChecks, equality_operator_equal_params) {
     // arrange
-    const OpSimulationParameters params1(false, false, false, {}, "", "", false, "", "", {}, std::nullopt);
-    const OpSimulationParameters params2(false, false, false, {}, "", "", false, "", "", {}, std::nullopt);
+    const OpSimulationParameters params1(false, false, false, {}, "", "", false, "", "", std::nullopt);
+    const OpSimulationParameters params2(false, false, false, {}, "", "", false, "", "", std::nullopt);
     // act
     const bool result = params1 == params2;
     // assert
@@ -296,18 +212,8 @@ TEST(OpSimulationParametersChecks, equality_operator_equal_params) {
 
 TEST(OpSimulationParametersChecks, equality_operator_different_print_dc_enabled) {
     // arrange
-    const OpSimulationParameters params1(true, false, false, {}, "", "", false, "", "", {}, std::nullopt);
-    const OpSimulationParameters params2(false, false, false, {}, "", "", false, "", "", {}, std::nullopt);
-    // act
-    const bool result = params1 == params2;
-    // assert
-    ASSERT_FALSE(result);
-}
-
-TEST(OpSimulationParametersChecks, equality_operator_different_nodeset_entries) {
-    // arrange
-    const OpSimulationParameters params1(false, false, false, {}, "", "", false, "", "", {NodesetEntry("V1", "5")}, std::nullopt);
-    const OpSimulationParameters params2(false, false, false, {}, "", "", false, "", "", {NodesetEntry("V2", "3.3")}, std::nullopt);
+    const OpSimulationParameters params1(true, false, false, {}, "", "", false, "", "", std::nullopt);
+    const OpSimulationParameters params2(false, false, false, {}, "", "", false, "", "", std::nullopt);
     // act
     const bool result = params1 == params2;
     // assert
@@ -316,17 +222,15 @@ TEST(OpSimulationParametersChecks, equality_operator_different_nodeset_entries) 
 
 TEST(OpSimulationParametersChecks, equality_operator_different_print_parameters) {
     // arrange
-    const OpSimulationParameters params1(false, false, false, {}, "", "", false, "", "", {}, PrintParameters("DC", "", "", {"V(*)"}, {}));
-    const OpSimulationParameters params2(false, false, false, {}, "", "", false, "", "", {}, PrintParameters("DC", "", "", {"I(*)"}, {}));
+    const OpSimulationParameters params1(false, false, false, {}, "", "", false, "", "", PrintParameters("DC", "", "", {"V(*)"}, {}));
+    const OpSimulationParameters params2(false, false, false, {}, "", "", false, "", "", PrintParameters("DC", "", "", {"I(*)"}, {}));
     // act
     const bool result = params1 == params2;
     // assert
     ASSERT_FALSE(result);
 }
 
-// ========================================================================================
 // Tests for from_xyce_directives edge cases
-// ========================================================================================
 
 TEST(OpSimulationParametersChecks, empty_directives_returns_none) {
     // arrange
@@ -416,80 +320,13 @@ TEST(OpSimulationParametersChecks, save_full_round_trip) {
 
 TEST(OpSimulationParametersChecks, generates_save_directive_with_level) {
     // arrange
-    const OpSimulationParameters params(false, false, false, {}, "", "", true, "NODESET", "", {}, std::nullopt, "all");
+    const OpSimulationParameters params(false, false, false, {}, "", "", true, "NODESET", "", std::nullopt, "all");
     // act
     const auto directives = params.to_xyce_directives(NetlistTopology{});
     // assert
     ASSERT_EQ(directives.size(), 2);
     ASSERT_EQ(directives[0], ".OP");
     ASSERT_EQ(directives[1], ".SAVE TYPE=NODESET LEVEL=all");
-}
-
-TEST(OpSimulationParametersChecks, parses_nodeset) {
-    // arrange / act
-    const auto result = OpSimulationParameters::from_xyce_directives({".OP", ".NODESET V(out)=1.2 V(in)=0.5"});
-    // assert
-    ASSERT_TRUE(result.has_value());
-    ASSERT_EQ(result->nodeset_entries.size(), 2);
-    ASSERT_EQ(result->nodeset_entries[0].node, "out");
-    ASSERT_EQ(result->nodeset_entries[0].voltage, "1.2");
-    ASSERT_EQ(result->nodeset_entries[1].node, "in");
-    ASSERT_EQ(result->nodeset_entries[1].voltage, "0.5");
-}
-
-TEST(OpSimulationParametersChecks, nodeset_ignores_pair_without_equals) {
-    // arrange / act
-    const auto result = OpSimulationParameters::from_xyce_directives({".OP", ".NODESET INVALID"});
-    // assert
-    ASSERT_TRUE(result.has_value());
-    ASSERT_EQ(result->nodeset_entries.size(), 0);
-}
-
-TEST(OpSimulationParametersChecks, parses_nodeset_positional_form) {
-    // arrange / act
-    const auto result = OpSimulationParameters::from_xyce_directives({".OP", ".NODESET 2 3.1"});
-    // assert
-    ASSERT_TRUE(result.has_value());
-    ASSERT_EQ(result->nodeset_entries.size(), 1);
-    ASSERT_EQ(result->nodeset_entries[0].node, "2");
-    ASSERT_EQ(result->nodeset_entries[0].voltage, "3.1");
-}
-
-TEST(OpSimulationParametersChecks, parses_nodeset_mixed_forms) {
-    // arrange / act
-    const auto result = OpSimulationParameters::from_xyce_directives({".OP", ".NODESET V(2)=3.1 3 1.5"});
-    // assert
-    ASSERT_TRUE(result.has_value());
-    ASSERT_EQ(result->nodeset_entries.size(), 2);
-    ASSERT_EQ(result->nodeset_entries[0].node, "2");
-    ASSERT_EQ(result->nodeset_entries[0].voltage, "3.1");
-    ASSERT_EQ(result->nodeset_entries[1].node, "3");
-    ASSERT_EQ(result->nodeset_entries[1].voltage, "1.5");
-}
-
-TEST(OpSimulationParametersChecks, nodeset_positional_form_round_trips_as_v_form) {
-    // arrange / act
-    const auto parsed = OpSimulationParameters::from_xyce_directives({".OP", ".NODESET 2 3.1"});
-    ASSERT_TRUE(parsed.has_value());
-    const auto directives = parsed->to_xyce_directives(NetlistTopology{});
-    // assert serialization uses the canonical V()= form
-    ASSERT_EQ(directives.size(), 2);
-    ASSERT_EQ(directives[0], ".OP");
-    ASSERT_EQ(directives[1], ".NODESET V(2)=3.1");
-    // assert the emitted form reparses back to the same entry
-    const auto reparsed = OpSimulationParameters::from_xyce_directives(directives);
-    ASSERT_TRUE(reparsed.has_value());
-    ASSERT_EQ(reparsed->nodeset_entries.size(), 1);
-    ASSERT_EQ(reparsed->nodeset_entries[0].node, "2");
-    ASSERT_EQ(reparsed->nodeset_entries[0].voltage, "3.1");
-}
-
-TEST(OpSimulationParametersChecks, nodeset_ignores_invalid_node_format) {
-    // arrange / act
-    const auto result = OpSimulationParameters::from_xyce_directives({".OP", ".NODESET out=1.2"});
-    // assert
-    ASSERT_TRUE(result.has_value());
-    ASSERT_EQ(result->nodeset_entries.size(), 0);
 }
 
 TEST(OpSimulationParametersChecks, ignores_unknown_directive) {
@@ -515,9 +352,7 @@ TEST(OpSimulationParametersChecks, ignores_print_without_type) {
     ASSERT_EQ(result->print_dc_enabled, false);
 }
 
-// ========================================================================================
 // Tests for reference guide examples
-// ========================================================================================
 
 TEST(OpSimulationParametersChecks, reference_guide_example_basic) {
     // arrange
@@ -543,4 +378,14 @@ TEST(OpSimulationParametersChecks, reference_guide_example_round_trip) {
     const auto regenerated2 = reparsed->to_xyce_directives(NetlistTopology{});
     ASSERT_EQ(regenerated2.size(), 1);
     ASSERT_EQ(regenerated2[0], ".OP");
+}
+
+TEST(OpSimulationParametersChecks, ignores_nodeset_directive) {
+    // arrange / act
+    const auto result = OpSimulationParameters::from_xyce_directives({".OP", ".NODESET V1=5 V2=3.3"});
+    // assert
+    ASSERT_TRUE(result.has_value());
+    const auto directives = result->to_xyce_directives(NetlistTopology{});
+    ASSERT_EQ(directives.size(), 1u);
+    ASSERT_EQ(directives[0], ".OP");
 }

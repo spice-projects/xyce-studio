@@ -664,6 +664,7 @@ const SimulationConfig& studio::MainWindowPresenter::prepare_simulation_paramete
         m_simulation_config.remove_unused = std::move(parsed.remove_unused);
         m_simulation_config.add_resistors = std::move(parsed.add_resistors);
         m_simulation_config.measures = std::move(parsed.measures);
+        m_simulation_config.nodeset_parameters = std::move(parsed.nodeset_parameters);
     }
     // hand the dialog the configuration it edits
     return m_simulation_config;

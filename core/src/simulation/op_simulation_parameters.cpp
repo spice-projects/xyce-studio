@@ -7,16 +7,8 @@
 #include "op_simulation_parameters.h"
 #include "print_parameters.h"
 
-NodesetEntry::NodesetEntry(std::string a_node, std::string a_voltage) :
-    node(std::move(a_node)), voltage(std::move(a_voltage)) {}
-
-bool NodesetEntry::operator==(const NodesetEntry& other) const {
-    // compare all fields for equality
-    return node == other.node && voltage == other.voltage;
-}
-
-OpSimulationParameters::OpSimulationParameters(bool a_print_dc_enabled, bool a_print_dc_all_nodes, bool a_print_dc_all_currents, std::vector<std::string> a_print_dc_specific_variables, std::string a_print_dc_format, std::string a_print_dc_file, bool a_save_enabled, std::string a_save_type, std::string a_save_file, std::vector<NodesetEntry> a_nodeset_entries, std::optional<PrintParameters> a_print_parameters, std::string a_save_level) :
-    print_dc_enabled(a_print_dc_enabled), print_dc_all_nodes(a_print_dc_all_nodes), print_dc_all_currents(a_print_dc_all_currents), print_dc_specific_variables(std::move(a_print_dc_specific_variables)), print_dc_format(std::move(a_print_dc_format)), print_dc_file(std::move(a_print_dc_file)), save_enabled(a_save_enabled), save_type(std::move(a_save_type)), save_file(std::move(a_save_file)), save_level(std::move(a_save_level)), nodeset_entries(std::move(a_nodeset_entries)), print_parameters(std::move(a_print_parameters)) {}
+OpSimulationParameters::OpSimulationParameters(bool a_print_dc_enabled, bool a_print_dc_all_nodes, bool a_print_dc_all_currents, std::vector<std::string> a_print_dc_specific_variables, std::string a_print_dc_format, std::string a_print_dc_file, bool a_save_enabled, std::string a_save_type, std::string a_save_file, std::optional<PrintParameters> a_print_parameters, std::string a_save_level) :
+    print_dc_enabled(a_print_dc_enabled), print_dc_all_nodes(a_print_dc_all_nodes), print_dc_all_currents(a_print_dc_all_currents), print_dc_specific_variables(std::move(a_print_dc_specific_variables)), print_dc_format(std::move(a_print_dc_format)), print_dc_file(std::move(a_print_dc_file)), save_enabled(a_save_enabled), save_type(std::move(a_save_type)), save_file(std::move(a_save_file)), save_level(std::move(a_save_level)), print_parameters(std::move(a_print_parameters)) {}
 
 std::optional<OpSimulationParameters> OpSimulationParameters::from_xyce_directives(const std::vector<std::string>& directives) {
     // init flag
@@ -31,9 +23,6 @@ std::optional<OpSimulationParameters> OpSimulationParameters::from_xyce_directiv
     std::string save_type = "NODESET";
     std::string save_file;
     std::string save_level;
-    // init list
-    std::vector<NodesetEntry> nodeset_entries;
-
     // flag indicating whether a valid directive was found
     bool found = false;
 
@@ -101,43 +90,6 @@ std::optional<OpSimulationParameters> OpSimulationParameters::from_xyce_directiv
             }
             continue;
         }
-
-        // handle nodeset
-        if (cmd == ".NODESET") {
-            // process pairs
-            for (size_t i = 1; i < tokens.size(); ++i) {
-                const auto& pair = tokens[i];
-                // check if pair valid
-                if (pair.find('=') != std::string::npos) {
-                    // split node and voltage
-                    const auto eq_pos = pair.find('=');
-                    const auto node_part = pair.substr(0, eq_pos);
-                    const auto voltage = pair.substr(eq_pos + 1);
-                    // validate and extract the node
-                    std::string node;
-                    if (node_part.substr(0, 2) == "V(" && node_part.back() == ')') {
-                        // V(node)=voltage form
-                        node = node_part.substr(2, node_part.length() - 3);
-                    }
-                    else if (node_part.size() >= 1 && (node_part[0] == 'V' || node_part[0] == 'v')) {
-                        // bare voltage node name form (e.g. V1=5)
-                        node = node_part;
-                    }
-                    else {
-                        // invalid node format
-                        continue;
-                    }
-                    // append entry
-                    nodeset_entries.emplace_back(std::string(node), std::string(voltage));
-                }
-                else if (i + 1 < tokens.size()) {
-                    // node value pair form (e.g. .NODESET 2 3.1)
-                    nodeset_entries.emplace_back(std::string(pair), std::string(tokens[i + 1]));
-                    ++i;
-                }
-            }
-            continue;
-        }
     }
 
     // return instance if a valid directive was found
@@ -145,7 +97,7 @@ std::optional<OpSimulationParameters> OpSimulationParameters::from_xyce_directiv
         return std::nullopt;
     }
 
-    return OpSimulationParameters(print_dc_enabled, false, false, print_dc_vars, "", "", save_enabled, save_type, save_file, nodeset_entries, print_parameters_parsed, save_level);
+    return OpSimulationParameters(print_dc_enabled, false, false, print_dc_vars, "", "", save_enabled, save_type, save_file, print_parameters_parsed, save_level);
 }
 
 std::vector<std::string> OpSimulationParameters::to_xyce_directives(const NetlistTopology& topology) const {
@@ -213,22 +165,11 @@ std::vector<std::string> OpSimulationParameters::to_xyce_directives(const Netlis
         directives.push_back(tokens);
     }
 
-    // check nodeset entries
-    for (const auto& entry : nodeset_entries) {
-        // format the node, wrapping in V(...) unless it is already a voltage node name
-        std::string node = entry.node;
-        if (node.empty() || (node[0] != 'V' && node[0] != 'v')) {
-            node = "V(" + entry.node + ")";
-        }
-        // append one directive per entry
-        directives.push_back(".NODESET " + node + "=" + entry.voltage);
-    }
-
     // return directives
     return directives;
 }
 
 bool OpSimulationParameters::operator==(const OpSimulationParameters& other) const {
     // compare all fields for equality
-    return print_dc_enabled == other.print_dc_enabled && print_dc_all_nodes == other.print_dc_all_nodes && print_dc_all_currents == other.print_dc_all_currents && print_dc_specific_variables == other.print_dc_specific_variables && print_dc_format == other.print_dc_format && print_dc_file == other.print_dc_file && save_enabled == other.save_enabled && save_type == other.save_type && save_file == other.save_file && save_level == other.save_level && nodeset_entries == other.nodeset_entries && print_parameters == other.print_parameters;
+    return print_dc_enabled == other.print_dc_enabled && print_dc_all_nodes == other.print_dc_all_nodes && print_dc_all_currents == other.print_dc_all_currents && print_dc_specific_variables == other.print_dc_specific_variables && print_dc_format == other.print_dc_format && print_dc_file == other.print_dc_file && save_enabled == other.save_enabled && save_type == other.save_type && save_file == other.save_file && save_level == other.save_level && print_parameters == other.print_parameters;
 }

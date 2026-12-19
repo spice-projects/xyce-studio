@@ -725,13 +725,16 @@ TEST(StudioMainWindowPresenterChecks, prepare_simulation_parameters_preserves_me
     const PluginConfig config;
     FakeView view;
     studio::MainWindowPresenter presenter(view, config);
-    view.editor_text = "R1 1 0 1k\n.IC V(1)=5\n.STEP TEMP 0 100 25\n.DATA mydata\n+ r val\n+ 1 10\n.ENDDATA\n.PRINT DC V(1)\n.PREPROCESS REPLACEGROUND 0\n.PREPROCESS REMOVEUNUSED 1\n.PREPROCESS ADDRESISTORS ALL 1G\n.MEASURE TRAN vmax MAX V(1)\n.END\n";
+    view.editor_text = "R1 1 0 1k\n.IC V(1)=5\n.NODESET V(1)=5\n.STEP TEMP 0 100 25\n.DATA mydata\n+ r val\n+ 1 10\n.ENDDATA\n.PRINT DC V(1)\n.PREPROCESS REPLACEGROUND 0\n.PREPROCESS REMOVEUNUSED 1\n.PREPROCESS ADDRESISTORS ALL 1G\n.MEASURE TRAN vmax MAX V(1)\n.END\n";
     // act
     const SimulationConfig& prepared = presenter.prepare_simulation_parameters();
     // assert
     ASSERT_EQ(prepared.measures.size(), 1);
     EXPECT_EQ(prepared.measures[0], ".MEASURE TRAN vmax MAX V(1)");
     EXPECT_FALSE(prepared.ic_parameters.empty());
+    ASSERT_EQ(prepared.nodeset_parameters.entries().size(), 1u);
+    EXPECT_EQ(prepared.nodeset_parameters.entries()[0].node, "1");
+    EXPECT_EQ(prepared.nodeset_parameters.entries()[0].voltage, "5");
     EXPECT_EQ(prepared.steps.size(), 1);
     EXPECT_EQ(prepared.data_blocks.size(), 1);
     EXPECT_EQ(prepared.unassociated_prints.size(), 1);

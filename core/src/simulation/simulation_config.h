@@ -9,6 +9,7 @@
 #include "data_block.h"
 #include "ic_parameters.h"
 #include "netlist/netlist.h"
+#include "nodeset_parameters.h"
 #include "option_parameters.h"
 #include "print_parameters.h"
 #include "step_parameters.h"
@@ -29,7 +30,7 @@ class SimulationConfig
 {
 public:
     // construct a simulation config from individual components
-    SimulationConfig(std::string analysis_type, std::variant<std::monostate, AcSimulationParameters, DCSimulationParameters, HbSimulationParameters, LinSimulationParameters, NoiseSimulationParameters, OpSimulationParameters, TransientSimulationParameters> analysis, std::vector<StepParameters> steps, std::vector<DataBlock> data_blocks, OptionParameters options, std::vector<PrintParameters> unassociated_prints, bool replace_ground = true, ICParameters ic_parameters = {}, std::optional<std::string> remove_unused = std::nullopt, std::vector<std::string> add_resistors = {}, std::vector<std::string> measures = {});
+    SimulationConfig(std::string analysis_type, std::variant<std::monostate, AcSimulationParameters, DCSimulationParameters, HbSimulationParameters, LinSimulationParameters, NoiseSimulationParameters, OpSimulationParameters, TransientSimulationParameters> analysis, std::vector<StepParameters> steps, std::vector<DataBlock> data_blocks, OptionParameters options, std::vector<PrintParameters> unassociated_prints, bool replace_ground = true, ICParameters ic_parameters = {}, std::optional<std::string> remove_unused = std::nullopt, std::vector<std::string> add_resistors = {}, std::vector<std::string> measures = {}, NodesetParameters nodeset_parameters = {});
 
     // parse all directives into a SimulationConfig instance
     [[nodiscard]] static SimulationConfig from_xyce_directives(const std::vector<std::string>& directives);
@@ -114,4 +115,6 @@ public:
     std::vector<std::string> add_resistors;
     // measure directives (.MEASURE / .MEAS) stored as raw directive lines
     std::vector<std::string> measures;
+    // nodeset parameters (.NODESET directives)
+    NodesetParameters nodeset_parameters;
 };

@@ -26,6 +26,7 @@ record TranUi {
     fft: string = "";
     four: string = "";
     initial_conditions: string = "";
+    nodeset: string = "";
     replace_ground: bool = true;
     timeint_options: string = "";
     nonlin_tran_options: string = "";
@@ -45,6 +46,7 @@ record DcUi {
     list: string = "";
     data_table: string = "";
     initial_conditions: string = "";
+    nodeset: string = "";
     replace_ground: bool = true;
     nonlin_options: string = "";
 }
