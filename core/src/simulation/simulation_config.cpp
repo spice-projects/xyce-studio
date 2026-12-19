@@ -12,6 +12,7 @@
 #include "hb_simulation_parameters.h"
 #include "ic_parameters.h"
 #include "lin_simulation_parameters.h"
+#include "nodeset_parameters.h"
 #include "noise_simulation_parameters.h"
 #include "op_simulation_parameters.h"
 #include "transient_simulation_parameters.h"
@@ -111,8 +112,8 @@ namespace
 
 } // anonymous namespace
 
-SimulationConfig::SimulationConfig(std::string a_analysis_type, std::variant<std::monostate, AcSimulationParameters, DCSimulationParameters, HbSimulationParameters, LinSimulationParameters, NoiseSimulationParameters, OpSimulationParameters, TransientSimulationParameters> a_analysis, std::vector<StepParameters> a_steps, std::vector<DataBlock> a_data_blocks, OptionParameters a_options, std::vector<PrintParameters> a_unassociated_prints, bool a_replace_ground, ICParameters a_ic_parameters, std::optional<std::string> a_remove_unused, std::vector<std::string> a_add_resistors, std::vector<std::string> a_measures) :
-    analysis_type(std::move(a_analysis_type)), analysis(std::move(a_analysis)), steps(std::move(a_steps)), data_blocks(std::move(a_data_blocks)), options(std::move(a_options)), unassociated_prints(std::move(a_unassociated_prints)), replace_ground(a_replace_ground), ic_parameters(std::move(a_ic_parameters)), remove_unused(std::move(a_remove_unused)), add_resistors(std::move(a_add_resistors)), measures(std::move(a_measures)) {}
+SimulationConfig::SimulationConfig(std::string a_analysis_type, std::variant<std::monostate, AcSimulationParameters, DCSimulationParameters, HbSimulationParameters, LinSimulationParameters, NoiseSimulationParameters, OpSimulationParameters, TransientSimulationParameters> a_analysis, std::vector<StepParameters> a_steps, std::vector<DataBlock> a_data_blocks, OptionParameters a_options, std::vector<PrintParameters> a_unassociated_prints, bool a_replace_ground, ICParameters a_ic_parameters, std::optional<std::string> a_remove_unused, std::vector<std::string> a_add_resistors, std::vector<std::string> a_measures, NodesetParameters a_nodeset_parameters) :
+    analysis_type(std::move(a_analysis_type)), analysis(std::move(a_analysis)), steps(std::move(a_steps)), data_blocks(std::move(a_data_blocks)), options(std::move(a_options)), unassociated_prints(std::move(a_unassociated_prints)), replace_ground(a_replace_ground), ic_parameters(std::move(a_ic_parameters)), remove_unused(std::move(a_remove_unused)), add_resistors(std::move(a_add_resistors)), measures(std::move(a_measures)), nodeset_parameters(std::move(a_nodeset_parameters)) {}
 
 StepParameters SimulationConfig::step() const {
     // return the first step for backward compatibility, or a disabled default
@@ -347,6 +348,9 @@ SimulationConfig SimulationConfig::from_xyce_directives(const std::vector<std::s
     // parse the initial condition (.IC / .DCVOLT) directives
     const auto ic_parameters = ICParameters::from_xyce_directives(directives);
 
+    // parse the nodeset (.NODESET) directives
+    const auto nodeset_parameters = NodesetParameters::from_xyce_directives(directives);
+
     // collect all .MEASURE / .MEAS directives verbatim across all analysis modes
     std::vector<std::string> measures;
     for (const auto& directive : directives) {
@@ -361,7 +365,7 @@ SimulationConfig SimulationConfig::from_xyce_directives(const std::vector<std::s
     }
 
     // return the combined configuration container
-    return SimulationConfig(analysis_type, std::move(analysis), steps, data_blocks, options, unassociated_prints, replace_ground, ic_parameters, remove_unused, add_resistors, measures);
+    return SimulationConfig(analysis_type, std::move(analysis), steps, data_blocks, options, unassociated_prints, replace_ground, ic_parameters, remove_unused, add_resistors, measures, nodeset_parameters);
 }
 
 std::vector<std::string> SimulationConfig::to_xyce_directives(const NetlistTopology& topology) const {
@@ -390,6 +394,10 @@ std::vector<std::string> SimulationConfig::to_xyce_directives(const NetlistTopol
     // emit the merged .IC line for every analysis, including HB
     const auto ic_directives = ic_parameters.to_xyce_directives(topology);
     directives.insert(directives.end(), ic_directives.begin(), ic_directives.end());
+
+    // emit the .NODESET directives for every analysis
+    const auto nodeset_directives = nodeset_parameters.to_xyce_directives(topology);
+    directives.insert(directives.end(), nodeset_directives.begin(), nodeset_directives.end());
 
     // check if an analysis is configured and use std::visit to call to_xyce_directives on the active variant member
     struct DirectiveVisitor
@@ -439,7 +447,7 @@ std::vector<std::string> SimulationConfig::to_xyce_directives(const NetlistTopol
 
 bool SimulationConfig::operator==(const SimulationConfig& other) const {
     // compare all fields for equality
-    return analysis_type == other.analysis_type && analysis == other.analysis && steps == other.steps && data_blocks == other.data_blocks && options == other.options && unassociated_prints == other.unassociated_prints && ic_parameters == other.ic_parameters && replace_ground == other.replace_ground && remove_unused == other.remove_unused && add_resistors == other.add_resistors && measures == other.measures;
+    return analysis_type == other.analysis_type && analysis == other.analysis && steps == other.steps && data_blocks == other.data_blocks && options == other.options && unassociated_prints == other.unassociated_prints && ic_parameters == other.ic_parameters && replace_ground == other.replace_ground && remove_unused == other.remove_unused && add_resistors == other.add_resistors && measures == other.measures && nodeset_parameters == other.nodeset_parameters;
 }
 
 std::optional<PrintParameters> SimulationConfig::analysis_print_parameters() const {

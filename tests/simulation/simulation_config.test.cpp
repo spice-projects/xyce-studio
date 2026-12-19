@@ -21,7 +21,7 @@ TEST(SimulationConfigReplaceGroundChecks, from_xyce_directives_defaults_to_true_
 
 TEST(SimulationConfigReplaceGroundChecks, to_xyce_directives_emits_disabled_statement) {
     // arrange
-    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, false);
+    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, false);
     // act
     const auto directives = config.to_xyce_directives(NetlistTopology{});
     // assert
@@ -31,7 +31,7 @@ TEST(SimulationConfigReplaceGroundChecks, to_xyce_directives_emits_disabled_stat
 
 TEST(SimulationConfigReplaceGroundChecks, disabled_state_round_trips_through_directives) {
     // arrange
-    const SimulationConfig input("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, false);
+    const SimulationConfig input("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, false);
     // act
     const auto directives = input.to_xyce_directives(NetlistTopology{});
     const auto output = SimulationConfig::from_xyce_directives(directives);
@@ -41,7 +41,7 @@ TEST(SimulationConfigReplaceGroundChecks, disabled_state_round_trips_through_dir
 
 TEST(SimulationConfigReplaceGroundChecks, enabled_state_round_trips_through_directives) {
     // arrange
-    const SimulationConfig input("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
+    const SimulationConfig input("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
     // act
     const auto directives = input.to_xyce_directives(NetlistTopology{});
     const auto output = SimulationConfig::from_xyce_directives(directives);
@@ -84,7 +84,7 @@ TEST(SimulationConfigRemoveUnusedChecks, from_xyce_directives_last_statement_win
 
 TEST(SimulationConfigRemoveUnusedChecks, to_xyce_directives_emits_statement_with_value) {
     // arrange
-    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true, {}, "r,c");
+    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true, {}, "r,c");
     // act
     const auto directives = config.to_xyce_directives(NetlistTopology{});
     // assert
@@ -94,7 +94,7 @@ TEST(SimulationConfigRemoveUnusedChecks, to_xyce_directives_emits_statement_with
 
 TEST(SimulationConfigRemoveUnusedChecks, to_xyce_directives_emits_statement_without_value) {
     // arrange
-    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true, {}, "");
+    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true, {}, "");
     // act
     const auto directives = config.to_xyce_directives(NetlistTopology{});
     // assert
@@ -104,7 +104,7 @@ TEST(SimulationConfigRemoveUnusedChecks, to_xyce_directives_emits_statement_with
 
 TEST(SimulationConfigRemoveUnusedChecks, to_xyce_directives_omits_statement_when_absent) {
     // arrange
-    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
+    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
     // act
     const auto directives = config.to_xyce_directives(NetlistTopology{});
     // assert
@@ -114,7 +114,7 @@ TEST(SimulationConfigRemoveUnusedChecks, to_xyce_directives_omits_statement_when
 
 TEST(SimulationConfigRemoveUnusedChecks, configured_value_round_trips_through_directives) {
     // arrange
-    SimulationConfig input("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
+    SimulationConfig input("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
     input.remove_unused = "r,c";
     // act
     const auto directives = input.to_xyce_directives(NetlistTopology{});
@@ -150,7 +150,7 @@ TEST(SimulationConfigAddResistorsChecks, from_xyce_directives_keeps_oneterminal_
 
 TEST(SimulationConfigAddResistorsChecks, to_xyce_directives_emits_configured_statements) {
     // arrange
-    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true, {}, std::nullopt, {"ONETERMINAL 1G", "NODCPATH 10MEG"});
+    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true, {}, std::nullopt, {"ONETERMINAL 1G", "NODCPATH 10MEG"});
     // act
     const auto directives = config.to_xyce_directives(NetlistTopology{});
     // assert
@@ -162,7 +162,7 @@ TEST(SimulationConfigAddResistorsChecks, to_xyce_directives_emits_configured_sta
 
 TEST(SimulationConfigAddResistorsChecks, to_xyce_directives_omits_statements_when_absent) {
     // arrange
-    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
+    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
     // act
     const auto directives = config.to_xyce_directives(NetlistTopology{});
     // assert
@@ -172,7 +172,7 @@ TEST(SimulationConfigAddResistorsChecks, to_xyce_directives_omits_statements_whe
 
 TEST(SimulationConfigAddResistorsChecks, configured_statements_round_trip_through_directives) {
     // arrange
-    SimulationConfig input("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
+    SimulationConfig input("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
     input.add_resistors = {"ONETERMINAL 1G", "NODCPATH 10MEG"};
     // act
     const auto directives = input.to_xyce_directives(NetlistTopology{});
@@ -185,7 +185,7 @@ TEST(SimulationConfigAddResistorsChecks, configured_statements_round_trip_throug
 
 TEST(SimulationConfigPreprocessChecks, equality_distinguishes_preprocess_configuration) {
     // arrange
-    const SimulationConfig base("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
+    const SimulationConfig base("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
     SimulationConfig with_remove_unused = base;
     with_remove_unused.remove_unused = "r,c";
     SimulationConfig with_add_resistors = base;
@@ -258,6 +258,94 @@ TEST(SimulationConfigAnalysisChecks, without_analysis_yields_monostate) {
     // assert
     EXPECT_EQ(config.analysis_type, "");
     EXPECT_TRUE(std::holds_alternative<std::monostate>(config.analysis));
+}
+
+// nodeset round-trip
+
+TEST(SimulationConfigNodesetChecks, transient_round_trip_preserves_nodeset) {
+    // arrange
+    const std::vector<std::string> input = {".TRAN 1u 1m", ".NODESET V(1)=5 V(2)=3.3"};
+    const auto config = SimulationConfig::from_xyce_directives(input);
+    // act
+    const auto directives = config.to_xyce_directives(NetlistTopology{});
+    const auto reparsed = SimulationConfig::from_xyce_directives(directives);
+    // assert
+    EXPECT_EQ(reparsed.nodeset_parameters, config.nodeset_parameters);
+    EXPECT_NE(std::find(directives.begin(), directives.end(), ".NODESET V(1)=5"), directives.end());
+    EXPECT_NE(std::find(directives.begin(), directives.end(), ".NODESET V(2)=3.3"), directives.end());
+}
+
+TEST(SimulationConfigNodesetChecks, dc_round_trip_preserves_nodeset) {
+    // arrange
+    const std::vector<std::string> input = {".DC V1 0 5 0.1", ".NODESET 1 3.3"};
+    const auto config = SimulationConfig::from_xyce_directives(input);
+    // act
+    const auto directives = config.to_xyce_directives(NetlistTopology{});
+    const auto reparsed = SimulationConfig::from_xyce_directives(directives);
+    // assert
+    EXPECT_EQ(reparsed.nodeset_parameters, config.nodeset_parameters);
+    EXPECT_NE(std::find(directives.begin(), directives.end(), ".NODESET V(1)=3.3"), directives.end());
+}
+
+TEST(SimulationConfigNodesetChecks, ac_round_trip_preserves_nodeset) {
+    // arrange
+    const std::vector<std::string> input = {".AC DEC 10 1 1MEG", ".NODESET V(out)=1.2"};
+    const auto config = SimulationConfig::from_xyce_directives(input);
+    // act
+    const auto directives = config.to_xyce_directives(NetlistTopology{});
+    // assert
+    EXPECT_NE(std::find(directives.begin(), directives.end(), ".NODESET V(out)=1.2"), directives.end());
+}
+
+TEST(SimulationConfigNodesetChecks, op_analysis_emits_each_nodeset_once) {
+    // arrange
+    const auto config = SimulationConfig::from_xyce_directives({".OP", ".NODESET V(1)=5 V(2)=3.3"});
+    // act
+    const auto directives = config.to_xyce_directives(NetlistTopology{});
+    // assert
+    const auto count = std::count(directives.begin(), directives.end(), ".NODESET V(1)=5");
+    EXPECT_EQ(count, 1);
+    EXPECT_EQ(std::count(directives.begin(), directives.end(), ".NODESET V(2)=3.3"), 1);
+}
+
+TEST(SimulationConfigNodesetChecks, absent_nodeset_emits_no_directive) {
+    // arrange
+    const auto config = SimulationConfig::from_xyce_directives({".TRAN 1u 1m"});
+    // act
+    const auto directives = config.to_xyce_directives(NetlistTopology{});
+    // assert
+    const auto found = std::find_if(directives.begin(), directives.end(), [](const std::string& directive) { return directive.starts_with(".NODESET"); });
+    EXPECT_EQ(found, directives.end());
+}
+
+TEST(SimulationConfigNodesetChecks, nodeset_is_emitted_without_an_analysis) {
+    // arrange
+    const auto config = SimulationConfig::from_xyce_directives({".NODESET V(1)=5"});
+    // act
+    const auto directives = config.to_xyce_directives(NetlistTopology{});
+    // assert
+    ASSERT_TRUE(std::holds_alternative<std::monostate>(config.analysis));
+    EXPECT_NE(std::find(directives.begin(), directives.end(), ".NODESET V(1)=5"), directives.end());
+}
+
+TEST(SimulationConfigNodesetChecks, bare_voltage_node_round_trips_through_dc) {
+    // arrange
+    const auto config = SimulationConfig::from_xyce_directives({".DC V1 0 5 0.1", ".NODESET V1=5"});
+    // act
+    const auto directives = config.to_xyce_directives(NetlistTopology{});
+    const auto reparsed = SimulationConfig::from_xyce_directives(directives);
+    // assert
+    EXPECT_NE(std::find(directives.begin(), directives.end(), ".NODESET V1=5"), directives.end());
+    EXPECT_EQ(reparsed.nodeset_parameters, config.nodeset_parameters);
+}
+
+TEST(SimulationConfigNodesetChecks, equality_distinguishes_nodeset_configuration) {
+    // arrange
+    const auto base = SimulationConfig::from_xyce_directives({".TRAN 1u 1m"});
+    const auto with_nodeset = SimulationConfig::from_xyce_directives({".TRAN 1u 1m", ".NODESET V(1)=5"});
+    // assert
+    EXPECT_EQ(base, base);
+    EXPECT_NE(base, with_nodeset);
 }
 
 // unassociated print directives
@@ -334,7 +422,7 @@ TEST(SimulationConfigUnassociatedPrintChecks, unassociated_prints_round_trip_thr
 
 TEST(SimulationConfigAnalysisPrintChecks, analysis_print_statement_normalizes_the_legacy_op_print) {
     // arrange — an OP analysis built from the legacy print_dc_* fields with a duplicated variable; the normalized
-    const SimulationConfig config("OP", OpSimulationParameters(true, false, false, {"V(1)", "V(1)"}, "RAW", "dc.raw", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
+    const SimulationConfig config("OP", OpSimulationParameters(true, false, false, {"V(1)", "V(1)"}, "RAW", "dc.raw", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
     // act
     const auto statement = config.analysis_print_statement();
     // assert: variables are de-duplicated and the statement matches the legacy emission
@@ -344,7 +432,7 @@ TEST(SimulationConfigAnalysisPrintChecks, analysis_print_statement_normalizes_th
 
 TEST(SimulationConfigAnalysisPrintChecks, legacy_op_print_statement_matches_the_emitted_directive) {
     // arrange
-    const SimulationConfig config("OP", OpSimulationParameters(true, false, false, {"V(1)"}, "RAW", "dc.raw", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
+    const SimulationConfig config("OP", OpSimulationParameters(true, false, false, {"V(1)"}, "RAW", "dc.raw", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
     // act
     const auto statement = config.analysis_print_statement();
     const auto directives = std::get<OpSimulationParameters>(config.analysis).to_xyce_directives(NetlistTopology{});
@@ -357,7 +445,7 @@ TEST(SimulationConfigAnalysisPrintChecks, legacy_op_print_statement_matches_the_
 
 TEST(SimulationConfigAnalysisPrintChecks, analysis_print_parameters_normalizes_the_legacy_op_print) {
     // arrange — legacy OP print fields with a RAW format
-    const SimulationConfig config("OP", OpSimulationParameters(true, false, false, {"V(1)"}, "RAW", "dc.raw", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
+    const SimulationConfig config("OP", OpSimulationParameters(true, false, false, {"V(1)"}, "RAW", "dc.raw", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
     // act
     const auto print_parameters = config.analysis_print_parameters();
     // assert
@@ -370,7 +458,7 @@ TEST(SimulationConfigAnalysisPrintChecks, analysis_print_parameters_normalizes_t
 
 TEST(SimulationConfigAnalysisPrintChecks, analysis_print_parameters_is_nullopt_for_the_disabled_legacy_op_print) {
     // arrange — legacy OP print fields with the print disabled
-    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "CSV", "dc.csv", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
+    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "CSV", "dc.csv", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
     // act / assert
     EXPECT_FALSE(config.analysis_print_parameters().has_value());
 }
@@ -411,7 +499,7 @@ TEST(SimulationConfigAnalysisPrintChecks, analysis_print_statement_is_nullopt_fo
 
 TEST(SimulationConfigAnalysisPrintChecks, analysis_print_statement_serializes_the_analysis_print) {
     // arrange — a RAW print with an explicit output file
-    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", {}, PrintParameters("OP", "RAW", "out.raw", {"V(1)"}, {})), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
+    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", PrintParameters("OP", "RAW", "out.raw", {"V(1)"}, {})), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
     // act
     const auto statement = config.analysis_print_statement();
     // assert
@@ -421,7 +509,7 @@ TEST(SimulationConfigAnalysisPrintChecks, analysis_print_statement_serializes_th
 
 TEST(SimulationConfigAnalysisPrintChecks, analysis_print_statement_is_nullopt_without_print) {
     // arrange — an OP analysis with the print disabled
-    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
+    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
     // act
     const auto statement = config.analysis_print_statement();
     // assert
@@ -560,7 +648,7 @@ TEST(SimulationConfigFourPathChecks, four_pattern_is_absent_for_noise) {
 
 TEST(SimulationConfigFourPathChecks, four_pattern_is_absent_for_op) {
     // arrange
-    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
+    const SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
     // act
     const auto pattern = config.four_output_file_path_pattern("/tmp/net.cir");
     // assert
@@ -1482,7 +1570,7 @@ TEST(SimulationConfigPlotAugmentChecks, creates_no_print_for_a_linear_analysis) 
 
 TEST(SimulationConfigPlotAugmentChecks, merges_into_the_legacy_operating_point_variable_list) {
     // arrange — the dialog builds an operating point print through the legacy representation
-    SimulationConfig config("OP", OpSimulationParameters(true, false, false, {"V(1)"}, "RAW", "", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
+    SimulationConfig config("OP", OpSimulationParameters(true, false, false, {"V(1)"}, "RAW", "", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
     // act
     config.augment_analysis_print_variables({"I(R1)"}, true);
     // assert — the quantities join the legacy list and the print keeps the dialog representation
@@ -1492,7 +1580,7 @@ TEST(SimulationConfigPlotAugmentChecks, merges_into_the_legacy_operating_point_v
 
 TEST(SimulationConfigPlotAugmentChecks, creates_no_print_for_an_operating_point_run_the_user_disabled) {
     // arrange — an operating point analysis with its print turned off
-    SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", {}, std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
+    SimulationConfig config("OP", OpSimulationParameters(false, false, false, {}, "", "", false, "NODESET", "", std::nullopt), {}, {}, OptionParameters({}, {}, {}, {}, {}), {}, true);
     // act
     config.augment_analysis_print_variables({"V(1)"}, false);
     // assert — the refused creation leaves the disabled print alone

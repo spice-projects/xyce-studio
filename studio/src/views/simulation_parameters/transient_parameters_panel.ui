@@ -283,6 +283,37 @@ component TransientParametersPanel {
                     }
                 }
 
+                Panel {
+                    vertical_align: Align.start;
+
+                    Column {
+                        spacing: 6px;
+
+                        Label {
+                            font_size: 13px;
+                            text: "Convergence Hints (.NODESET)";
+                            font_weight: Weight.semibold;
+                        }
+
+                        Label {
+                            text: "Initial voltage guesses to help DC convergence";
+                            font_size: 12px;
+                        }
+
+                        TextField {
+                            font_size: 13px;
+                            id: simulation_tran_nodeset;
+                            value: state.nodeset;
+                            placeholder: "e.g. V(1)=5.0 V(2)=3.3";
+                            horizontal_align: Align.stretch;
+                            on_changed: {
+                                state.nodeset = value;
+                                state_changed(state);
+                            }
+                        }
+                    }
+                }
+
                 IcSection {
                     text: state.initial_conditions;
                     on_text_changed: {

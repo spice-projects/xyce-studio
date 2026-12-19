@@ -170,6 +170,106 @@ class SimulationParametersPanelsChecks(unittest.TestCase):
                 for directive in expected:
                     self.assertIn(directive, lines)
 
+    def test_dc_panel_seeds_and_edits_nodeset(self) -> None:
+        # arrange: a dc sweep netlist carrying a nodeset
+        with tempfile.TemporaryDirectory() as tmp:
+            netlist = Path(tmp) / "dc.cir"
+            netlist.write_text("dc test\nR1 1 0 1k\nV1 1 0 5\n.DC V1 0 5 0.5\n.NODESET V(1)=5\n.END\n")
+            # arrange: launch the application in a session scoped to this test
+            with TestSession(launch(args=["--netlist", str(netlist)]), self.id()) as app:
+                # step 1: open the dialog, which starts on the DC tab
+                app.get_by_id("main_configure").click()
+                nodeset = app.get_by_id("simulation_dc_nodeset")
+                nodeset.wait_for_exists()
+                expect(nodeset).to_have_value("V(1)=5")
+                # step 2: edit the nodeset and accept
+                nodeset.fill("V(1)=3 V(2)=4")
+                app.get_by_id("simulation_parameters_ok").click()
+                nodeset.wait_for_gone()
+                # assert: the accepted nodeset lines survive in the editor
+                editor = app.get_by_id("netlist_editor")
+                editor.wait_for_exists()
+                app.wait_for_condition(lambda: ".NODESET V(1)=3" in editor.value(), timeout=5.0, message="expected the accepted nodeset")
+                lines = editor.value().splitlines()
+                self.assertIn(".NODESET V(1)=3", lines)
+                self.assertIn(".NODESET V(2)=4", lines)
+
+    def test_transient_panel_seeds_and_edits_nodeset(self) -> None:
+        # arrange: a transient netlist carrying a nodeset
+        with tempfile.TemporaryDirectory() as tmp:
+            netlist = Path(tmp) / "tran.cir"
+            netlist.write_text("tran test\nR1 1 0 1k\n.TRAN 1m 10m\n.NODESET V(1)=5\n.END\n")
+            # arrange: launch the application in a session scoped to this test
+            with TestSession(launch(args=["--netlist", str(netlist)]), self.id()) as app:
+                # step 1: open the dialog, which starts on the transient tab
+                app.get_by_id("main_configure").click()
+                nodeset = app.get_by_id("simulation_tran_nodeset")
+                nodeset.wait_for_exists()
+                expect(nodeset).to_have_value("V(1)=5")
+                # step 2: edit the nodeset and accept
+                nodeset.fill("V(1)=7")
+                app.get_by_id("simulation_parameters_ok").click()
+                nodeset.wait_for_gone()
+                # assert: the accepted nodeset survives the rewrite
+                editor = app.get_by_id("netlist_editor")
+                editor.wait_for_exists()
+                self.assertIn(".NODESET V(1)=7", editor.value().splitlines())
+
+    def test_invalid_nodeset_text_keeps_the_dialog_open(self) -> None:
+        # arrange: a dc sweep netlist carrying a nodeset
+        with tempfile.TemporaryDirectory() as tmp:
+            netlist = Path(tmp) / "dc-invalid.cir"
+            netlist.write_text("dc invalid test\nR1 1 0 1k\nV1 1 0 5\n.DC V1 0 5 0.5\n.NODESET V(1)=5\n.END\n")
+            # arrange: launch the application in a session scoped to this test
+            with TestSession(launch(args=["--netlist", str(netlist)]), self.id()) as app:
+                # step 1: replace the nodeset with text that parses to nothing and accept
+                app.get_by_id("main_configure").click()
+                nodeset = app.get_by_id("simulation_dc_nodeset")
+                nodeset.wait_for_exists()
+                nodeset.fill("garbage")
+                app.get_by_id("simulation_parameters_ok").click()
+                # assert: the dialog stays open and names the problem
+                app.get_by_id("simulation_parameters_ok").wait_for_exists()
+                expect(app.get_by_id("simulation_parameters_error")).to_have_name("Invalid nodeset")
+                # step 2: cancel the dialog
+                app.get_by_id("simulation_parameters_cancel").click()
+                app.get_by_id("simulation_parameters_ok").wait_for_gone()
+
+    def test_clearing_nodeset_removes_the_directive(self) -> None:
+        # arrange: a dc sweep netlist carrying a nodeset
+        with tempfile.TemporaryDirectory() as tmp:
+            netlist = Path(tmp) / "dc-clear.cir"
+            netlist.write_text("dc clear test\nR1 1 0 1k\nV1 1 0 5\n.DC V1 0 5 0.5\n.NODESET V(1)=5\n.END\n")
+            # arrange: launch the application in a session scoped to this test
+            with TestSession(launch(args=["--netlist", str(netlist)]), self.id()) as app:
+                # step 1: clear the nodeset field and accept
+                app.get_by_id("main_configure").click()
+                nodeset = app.get_by_id("simulation_dc_nodeset")
+                nodeset.wait_for_exists()
+                nodeset.fill("")
+                app.get_by_id("simulation_parameters_ok").click()
+                nodeset.wait_for_gone()
+                # assert: the rewritten netlist carries no nodeset directive
+                editor = app.get_by_id("netlist_editor")
+                editor.wait_for_exists()
+                app.wait_for_condition(lambda: ".NODESET" not in editor.value(), timeout=5.0, message="expected the cleared nodeset to be removed")
+
+    def test_ac_page_keeps_nodeset(self) -> None:
+        # arrange: an AC netlist carrying a nodeset, which the AC page does not edit
+        with tempfile.TemporaryDirectory() as tmp:
+            netlist = Path(tmp) / "ac.cir"
+            netlist.write_text("ac test\nV1 1 0 AC 1\nR1 1 0 1k\n.AC DEC 10 1 1e6\n.NODESET V(1)=5\n.END\n")
+            # arrange: launch the application in a session scoped to this test
+            with TestSession(launch(args=["--netlist", str(netlist)]), self.id()) as app:
+                # act: accept the untouched AC page
+                app.get_by_id("main_configure").click()
+                app.get_by_id("simulation_parameters_ok").click()
+                app.get_by_id("simulation_parameters_ok").wait_for_gone()
+                # assert: the nodeset line survives the rewrite
+                editor = app.get_by_id("netlist_editor")
+                editor.wait_for_exists()
+                self.assertIn(".NODESET V(1)=5", editor.value().splitlines())
+
     def test_noise_panel_seeds_and_round_trips(self) -> None:
         # arrange: a netlist carrying one noise analysis
         with tempfile.TemporaryDirectory() as tmp:
