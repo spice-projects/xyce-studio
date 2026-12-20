@@ -123,4 +123,9 @@ int studio::run_application(const std::vector<std::string_view>& arguments) {
         std::fprintf(stderr, "xyce-studio: %s\n", error.what());
         return 1;
     }
+    catch (...) {
+        // an unknown failure that escaped the shell still reports instead of ending in std::terminate
+        std::fprintf(stderr, "xyce-studio: unknown failure\n");
+        return 1;
+    }
 }

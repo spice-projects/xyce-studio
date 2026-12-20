@@ -1,13 +1,13 @@
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <system_error>
 
-#if defined(_WIN32)
-#include <sstream>
-#endif
-
 #include <gtest/gtest.h>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
 
 #include "kicad/kicad_cli_netlist_source.h"
 
@@ -71,7 +71,7 @@ TEST(KicadCliNetlistSourceChecks, resolve_throws_without_schematic) {
 namespace
 {
     // create a fake kicad-cli script/batch file that writes a spice netlist to the --output path
-    std::filesystem::path make_fake_kicad_cli(const std::string& name, const std::string& netlist, int exit_code) {
+    std::filesystem::path make_fake_kicad_cli(const std::string& name, const std::string& netlist, int exit_code, const std::string& stdout_text = "", const std::string& stderr_text = "") {
         // build a unique script path — use .bat extension on Windows so CreateProcessW can launch it
 #if defined(_WIN32)
         const auto path = std::filesystem::temp_directory_path() / (name + ".bat");
@@ -100,6 +100,10 @@ namespace
             }
             script << ") > \"!out!\"\n";
         }
+        if (!stdout_text.empty())
+            script << "echo " << stdout_text << "\n";
+        if (!stderr_text.empty())
+            script << "echo " << stderr_text << " 1>&2\n";
         script << "exit /b " << exit_code << "\n";
 #else
         script << "#!/bin/sh\n";
@@ -112,6 +116,10 @@ namespace
         if (exit_code == 0) {
             script << "printf '%s' '" << netlist << "' > \"$out\"\n";
         }
+        if (!stdout_text.empty())
+            script << "printf '%s' '" << stdout_text << "'\n";
+        if (!stderr_text.empty())
+            script << "printf '%s' '" << stderr_text << "' >&2\n";
         script << "exit " << exit_code << "\n";
 #endif
         script.close();
@@ -188,12 +196,124 @@ TEST(KicadCliNetlistSourceChecks, load_netlist_caches_until_the_schematic_change
 }
 
 TEST(KicadCliNetlistSourceChecks, load_netlist_throws_when_the_export_fails) {
-    // arrange — a fake cli that exits with a failure code
+    // arrange
     const auto project_dir = make_project_dir("kicad_xyce_cli_fail");
     const auto cli = make_fake_kicad_cli("kicad_xyce_fake_cli_fail", "", 1);
     KicadCliNetlistSource source(project_dir, cli.string());
-    // act / assert
-    ASSERT_THROW(static_cast<void>(source.load_netlist()), std::runtime_error);
+    // act
+    std::string message;
+    try {
+        static_cast<void>(source.load_netlist());
+        FAIL() << "load_netlist should have thrown";
+    }
+    catch (const std::runtime_error& error) {
+        message = error.what();
+    }
+    // assert
+    EXPECT_NE(message.find("exit code 1"), std::string::npos);
+    EXPECT_NE(message.find("no output"), std::string::npos);
+    // clean up
+    std::error_code ec;
+    std::filesystem::remove(cli, ec);
+    std::filesystem::remove_all(project_dir, ec);
+}
+
+TEST(KicadCliNetlistSourceChecks, load_netlist_reports_a_missing_schematic) {
+    // arrange
+    const auto project_dir = make_project_dir("kicad_xyce_cli_missing_schematic");
+    const auto cli = make_fake_kicad_cli("kicad_xyce_fake_cli_missing_schematic", "", 0);
+    KicadCliNetlistSource source(project_dir, cli.string());
+    std::error_code ec;
+    std::filesystem::remove(project_dir / "demo.kicad_sch", ec);
+    ASSERT_FALSE(ec);
+    // act
+    std::string message;
+    try {
+        static_cast<void>(source.load_netlist());
+        FAIL() << "load_netlist should have thrown";
+    }
+    catch (const std::runtime_error& error) {
+        message = error.what();
+    }
+    // assert
+    EXPECT_NE(message.find("demo.kicad_sch"), std::string::npos);
+    EXPECT_NE(message.find("failed to read schematic timestamp"), std::string::npos);
+    // clean up
+    std::filesystem::remove(cli, ec);
+    std::filesystem::remove_all(project_dir, ec);
+}
+
+TEST(KicadCliNetlistSourceChecks, load_netlist_error_includes_exit_code_and_stdout_when_stderr_is_empty) {
+    // arrange
+    const auto project_dir = make_project_dir("kicad_xyce_cli_stdout_failure");
+    const auto cli = make_fake_kicad_cli("kicad_xyce_fake_cli_stdout_failure", "", 7, "export failed on stdout");
+    KicadCliNetlistSource source(project_dir, cli.string());
+    // act
+    std::string message;
+    try {
+        static_cast<void>(source.load_netlist());
+        FAIL() << "load_netlist should have thrown";
+    }
+    catch (const std::runtime_error& error) {
+        message = error.what();
+    }
+    // assert
+    EXPECT_NE(message.find("exit code 7"), std::string::npos);
+    EXPECT_NE(message.find("export failed on stdout"), std::string::npos);
+    // clean up
+    std::error_code ec;
+    std::filesystem::remove(cli, ec);
+    std::filesystem::remove_all(project_dir, ec);
+}
+
+TEST(KicadCliNetlistSourceChecks, load_netlist_logs_the_exit_code_and_selected_diagnostic) {
+    // arrange
+    const auto project_dir = make_project_dir("kicad_xyce_cli_log_failure");
+    const auto cli = make_fake_kicad_cli("kicad_xyce_fake_cli_log_failure", "", 9, "stdout failure");
+    KicadCliNetlistSource source(project_dir, cli.string());
+    std::ostringstream log_text;
+    auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(log_text);
+    auto logger = std::make_shared<spdlog::logger>("kicad_cli_failure_test", sink);
+    std::shared_ptr<spdlog::logger> previous_logger = spdlog::default_logger();
+    spdlog::set_default_logger(logger);
+    // act
+    bool threw = false;
+    try {
+        static_cast<void>(source.load_netlist());
+    }
+    catch (const std::runtime_error&) {
+        threw = true;
+    }
+    spdlog::set_default_logger(previous_logger);
+    // assert
+    ASSERT_TRUE(threw);
+    const std::string logged = log_text.str();
+    EXPECT_NE(logged.find("(9)"), std::string::npos);
+    EXPECT_NE(logged.find("stdout failure"), std::string::npos);
+    // clean up
+    std::error_code ec;
+    std::filesystem::remove(cli, ec);
+    std::filesystem::remove_all(project_dir, ec);
+}
+
+TEST(KicadCliNetlistSourceChecks, load_netlist_error_prefers_stderr_over_stdout) {
+    // arrange
+    const auto project_dir = make_project_dir("kicad_xyce_cli_stderr_failure");
+    const auto cli = make_fake_kicad_cli("kicad_xyce_fake_cli_stderr_failure", "", 3, "ignored stdout", "symbol export failed");
+    KicadCliNetlistSource source(project_dir, cli.string());
+    // act
+    std::string message;
+    try {
+        static_cast<void>(source.load_netlist());
+        FAIL() << "load_netlist should have thrown";
+    }
+    catch (const std::runtime_error& error) {
+        message = error.what();
+    }
+    // assert
+    EXPECT_NE(message.find("exit code 3"), std::string::npos);
+    EXPECT_NE(message.find("symbol export failed"), std::string::npos);
+    EXPECT_EQ(message.find("ignored stdout"), std::string::npos);
     // clean up
     std::error_code ec;
     std::filesystem::remove(cli, ec);

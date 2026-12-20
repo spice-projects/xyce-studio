@@ -31,7 +31,12 @@ namespace
             seeded_texts.emplace_back(editor_text);
         }
 
-        [[nodiscard]] std::string netlist_text() const override { return editor_text; }
+        [[nodiscard]] std::string netlist_text() const override {
+            // a test can make the editor surface throw to exercise load failure handling
+            if (throw_on_netlist_text)
+                throw std::runtime_error("editor text unavailable");
+            return editor_text;
+        }
 
         void set_netlist_read_only(bool read_only) override {
             read_only_count++;
@@ -123,6 +128,9 @@ namespace
         std::string start_program;
         std::filesystem::path start_netlist_path;
         std::filesystem::path start_working_directory;
+
+        // whether reading the editor text throws
+        bool throw_on_netlist_text = false;
 
         // the save-as flow the fake answers
         std::optional<std::filesystem::path> save_as_path;
@@ -1254,6 +1262,52 @@ TEST(StudioMainWindowPresenterChecks, opening_a_dataset_does_not_report_a_new_do
     EXPECT_EQ(opened, 0);
 }
 
+TEST(StudioMainWindowPresenterChecks, opening_a_file_that_fails_to_load_keeps_the_current_document) {
+    // arrange
+    const ScratchDirectory scratch(std::filesystem::temp_directory_path() / "xyce-studio-tests" / "mw-open-load-failure");
+    const std::filesystem::path first = scratch.path() / "first.cir";
+    {
+        std::ofstream file(first);
+        file << "R1 1 0 1k\n.END\n";
+    }
+    const std::filesystem::path missing = scratch.path() / "missing.cir";
+    const PluginConfig config;
+    FakeView view;
+    studio::MainWindowPresenter presenter(view, config);
+    presenter.on_open_file(first);
+    const std::size_t seeded_before = view.seeded_texts.size();
+    view.throw_on_netlist_text = true;
+    // act
+    presenter.on_open_file(missing);
+    // assert
+    ASSERT_FALSE(view.statuses.empty());
+    EXPECT_EQ(view.statuses.back(), "Netlist load failed: editor text unavailable");
+    EXPECT_EQ(view.editor_text, "R1 1 0 1k\n.END\n");
+    EXPECT_EQ(view.titles.back(), "first.cir");
+    EXPECT_EQ(view.seeded_texts.size(), seeded_before);
+}
+
+TEST(StudioMainWindowPresenterChecks, saving_an_untitled_netlist_that_fails_to_load_keeps_the_current_source) {
+    // arrange
+    const ScratchDirectory scratch(std::filesystem::temp_directory_path() / "xyce-studio-tests" / "mw-save-load-failure");
+    const std::filesystem::path target = scratch.path() / "new.cir";
+    const PluginConfig config;
+    FakeView view;
+    studio::MainWindowPresenter presenter(view, config);
+    view.editor_text = "* typed\n.END\n";
+    presenter.on_netlist_edited();
+    view.save_as_path = target;
+    view.throw_on_netlist_text = true;
+    // act
+    presenter.on_save();
+    // assert
+    ASSERT_FALSE(view.statuses.empty());
+    EXPECT_EQ(view.statuses.back(), "Netlist load failed: editor text unavailable");
+    EXPECT_EQ(view.save_as_count, 1);
+    EXPECT_FALSE(std::filesystem::exists(target));
+    EXPECT_EQ(view.titles.back(), "* ");
+}
+
 TEST(StudioMainWindowPresenterChecks, reloading_the_source_does_not_report_a_new_document) {
     // arrange: a plugin source that always reports a reloaded netlist
     const PluginConfig config;
@@ -1499,10 +1553,74 @@ TEST(StudioMainWindowPresenterChecks, a_failed_schematic_export_reports_a_status
     presenter.load_schematic();
     // assert: the failure is reported instead of ending the process
     ASSERT_FALSE(view.statuses.empty());
-    EXPECT_EQ(view.statuses.back(), "Schematic netlist export failed");
+    EXPECT_EQ(view.statuses.back(), "Schematic netlist export failed: kicad-cli failed");
     EXPECT_TRUE(view.editor_text.empty());
     EXPECT_FALSE(view.run_enabled);
     EXPECT_TRUE(view.read_only_last);
+}
+
+TEST(StudioMainWindowPresenterChecks, a_failed_schematic_reload_reports_the_error_and_keeps_the_editor) {
+    // arrange
+    const PluginConfig config;
+    FakeView view;
+    auto source = std::make_unique<FakeNetlistSource>();
+    FakeNetlistSource* exported = source.get();
+    exported->content = "R1 1 0 1k\n.END\n";
+    studio::MainWindowPresenter presenter(view, config, std::move(source), true);
+    presenter.load_schematic();
+    exported->fail = true;
+    // act
+    presenter.reload_netlist_source();
+    // assert
+    ASSERT_FALSE(view.statuses.empty());
+    EXPECT_EQ(view.statuses.back(), "Schematic netlist export failed: kicad-cli failed");
+    EXPECT_EQ(view.editor_text, "R1 1 0 1k\n.END\n");
+    EXPECT_TRUE(view.read_only_last);
+}
+
+TEST(StudioMainWindowPresenterChecks, a_failed_schematic_reload_lets_parameters_describe_the_existing_editor) {
+    // arrange
+    const PluginConfig config;
+    FakeView view;
+    auto source = std::make_unique<FakeNetlistSource>();
+    FakeNetlistSource* exported = source.get();
+    exported->content = "R1 1 0 1k\n.TRAN 1m 10m\n.END\n";
+    studio::MainWindowPresenter presenter(view, config, std::move(source), true);
+    presenter.load_schematic();
+    exported->fail = true;
+    // act
+    const SimulationConfig& prepared = presenter.prepare_simulation_parameters();
+    // assert
+    ASSERT_FALSE(view.statuses.empty());
+    EXPECT_EQ(view.statuses.back(), "Schematic netlist export failed: kicad-cli failed");
+    ASSERT_TRUE(std::holds_alternative<TransientSimulationParameters>(prepared.analysis));
+    EXPECT_EQ(std::get<TransientSimulationParameters>(prepared.analysis).final_time_value, "10m");
+}
+
+TEST(StudioMainWindowPresenterChecks, a_failed_schematic_re_export_refuses_the_run_and_reports_the_error) {
+    // arrange
+    const ScratchDirectory scratch(std::filesystem::temp_directory_path() / "xyce-studio-tests" / "mw-schematic-run-failure");
+    const std::filesystem::path fake_exe = scratch.path() / "Xyce";
+    {
+        std::ofstream file(fake_exe);
+        file << "#!/bin/sh\nexit 0\n";
+    }
+    std::filesystem::permissions(fake_exe, std::filesystem::perms::owner_all);
+    const PluginConfig config(fake_exe.string());
+    FakeView view;
+    auto source = std::make_unique<FakeNetlistSource>();
+    FakeNetlistSource* exported = source.get();
+    exported->content = "R1 1 0 1k\n.TRAN 1m 10m\n.END\n";
+    studio::MainWindowPresenter presenter(view, config, std::move(source), true);
+    presenter.load_schematic();
+    exported->fail = true;
+    // act
+    presenter.on_run_clicked();
+    // assert
+    ASSERT_FALSE(view.statuses.empty());
+    EXPECT_EQ(view.statuses.back(), "Schematic netlist export failed: kicad-cli failed");
+    EXPECT_EQ(view.start_count, 0);
+    EXPECT_EQ(view.editor_text, "R1 1 0 1k\n.TRAN 1m 10m\n.END\n");
 }
 
 TEST(StudioMainWindowPresenterChecks, a_schematic_reload_seeds_the_editor_without_a_reload_flag) {

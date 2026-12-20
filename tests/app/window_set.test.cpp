@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <tuple>
@@ -463,4 +464,19 @@ TEST(StudioStudioAppChecks, a_session_without_a_source_keeps_the_command_line_ne
     ASSERT_EQ(shells.size(), 1U);
     EXPECT_TRUE(titles[0].empty());
     EXPECT_EQ(shells[0]->netlists, std::vector<std::filesystem::path>{"run.cir"});
+}
+
+TEST(StudioStudioAppChecks, a_shell_factory_exception_is_reported_instead_of_escaping) {
+    // arrange
+    auto event_loop = std::make_unique<FakeEventLoop>();
+    albor::Application application(std::move(event_loop));
+    PluginConfig config;
+    studio::StudioApp app(config, application, [](PluginConfig&, albor::Application&, std::unique_ptr<NetlistSource>) -> std::unique_ptr<studio::ShellWindow> {
+        // fail the startup shell build the way a broken surface does
+        throw std::runtime_error("window creation failed");
+    });
+    // act
+    const int code = app.run();
+    // assert
+    EXPECT_EQ(code, 1);
 }
