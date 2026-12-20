@@ -33,10 +33,11 @@ Four presets remain in `CMakePresets.json`:
 - `asan` — CI sanitizer build using the vendored port.
 
 Albor is not published in the vcpkg registry. Its latest GitHub release is
-`v0.0.1`, which predates the application icon, identity, explicit window chrome,
-TextField line-number APIs and the menu substrate; the overlay port vendored in
-`.ports/albor` pins commit `b4c9a01510cf33628daa6e29f1b1ae9686763bfa`
-(version 0.0.1, port-version 11).
+`v0.0.2`, which carries the application icon, identity, explicit window chrome,
+TextField line-number APIs, the menu substrate, surface-resolved physical pixel
+lengths and outline-resolved text; the overlay port vendored in `.ports/albor`
+pins the `v0.0.2` release commit
+`c1e3c231f6c5567abcefbb95d665a8c1984565ae` (version 0.0.2, port-version 0).
 `.ports` is the single overlay directory. Local development still uses the
 sibling `../albor` checkout via `ALBOR_LOCAL_SOURCE_DIR`, but the root
 `CMakeLists.txt` no longer adds that checkout's port to `VCPKG_OVERLAY_PORTS`.

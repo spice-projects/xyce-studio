@@ -1,8 +1,8 @@
 # the albor port, which pins the source the package builds from and installs the checked-in cmake story of it (AD-19)
 #
-# albor is not in the vcpkg registry, so this overlay port is vendored here and fetches the commit
-# that carries the TextField line numbers, the hard-break caret fix and the menu substrate with its cascade surfaces,
-# which the published v0.0.1 release predates.
+# albor is not in the vcpkg registry, so this overlay port is vendored here and fetches the
+# v0.0.2 release commit, which carries the application icon, identity, explicit window chrome,
+# TextField line numbers, menu substrate, surface-resolved physical pixel lengths and outline-resolved text.
 # ALBOR_PORT_SOURCE_PATH overrides the fetch for a local pass. Bump the REF and the port version
 # together: the version invalidates a cached package from an older commit.
 
@@ -15,11 +15,11 @@ if(DEFINED ENV{ALBOR_PORT_SOURCE_PATH})
     set(SOURCE_PATH "${local_source}")
     message(STATUS "albor port: building from the local checkout ${SOURCE_PATH} (unpinned)")
 else()
-    # pin the commit that carries the TextField line numbers, the hard-break caret fix and the menu substrate; its commit is immutable
+    # pin the v0.0.2 release commit, which is immutable
     vcpkg_from_git(
         OUT_SOURCE_PATH SOURCE_PATH
         URL "https://github.com/AlborCore/albor.git"
-        REF b4c9a01510cf33628daa6e29f1b1ae9686763bfa
+        REF c1e3c231f6c5567abcefbb95d665a8c1984565ae
         HEAD_REF main
     )
 endif()
