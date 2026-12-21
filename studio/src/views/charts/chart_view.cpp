@@ -232,8 +232,8 @@ void studio::ChartView::draw_text(albor::RenderContext& context, const albor::Te
     // an empty run carries no glyph to draw
     if (layout.empty())
         return;
-    // an embedded face reaches the surface as glyph outlines, because the renderer holds no typeface for it
-    if (layout.run->font_hash() != 0 && layout.run->shape_source() == albor::ShapeSource::Embedded && m_outline_resolver) {
+    // an engine run carries face bytes and expands into outlines when a resolver is installed
+    if (layout.run->font_hash() != 0 && m_outline_resolver) {
         // every line places its own baseline under the run origin
         for (const albor::ShapedRun::Line& line : layout.run->lines()) {
             // the baseline is the run origin under the line's own origin
@@ -253,10 +253,10 @@ void studio::ChartView::draw_text(albor::RenderContext& context, const albor::Te
                 context.draw_glyph_outline(*outline, albor::Transform::translation(position.x, position.y), paint);
             }
         }
-        // the embedded run has been expanded
+        // the engine run has been expanded
         return;
     }
-    // a platform run reaches the surface through the text command
+    // a run with no font identity reaches the surface through the text command
     context.draw_text(layout, origin, paint);
 }
 

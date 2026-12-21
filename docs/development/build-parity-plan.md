@@ -21,7 +21,7 @@
 > Presets have since been consolidated to four — `debug`, `release`, `coverage` and
 > `asan` — and the `studio-debug` / `studio-release` presets are gone. Albor is not published in
 > the vcpkg registry; its overlay port is vendored in `.ports/albor` (pinned to the published
-> `v0.0.1` release commit `7d2f0c6f52a780762802d667a0a49fa5eed110a7`, version 0.0.1), which makes
+> `v0.0.2` release commit `c1e3c231f6c5567abcefbb95d665a8c1984565ae`, version 0.0.2), which makes
 > a clean-checkout `release` build possible without a registry entry. The phase-by-phase checklist below is
 > historical and its preset names are retained as written; the 7.2 CI workflow concern has since
 > been addressed by the three platform workflows described above.
