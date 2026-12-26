@@ -33,9 +33,7 @@ namespace
     auto make_step(ExpressionPtr base, size_t index) { return std::make_unique<StepSelectorNode>(std::move(base), index); }
 } // namespace
 
-// ========================================================================================
-// format_expression
-// ========================================================================================
+// format expression rendering tests
 
 TEST(FormatExpressionChecks, number_node) {
     // arrange / act
@@ -255,9 +253,7 @@ TEST(FormatExpressionChecks, parse_and_format_round_trip) {
     ASSERT_EQ(result, "((v(out)+i(r1))*3.14)");
 }
 
-// ========================================================================================
-// has_step_selector
-// ========================================================================================
+// has step selector tests
 
 TEST(HasStepSelectorChecks, number_node_returns_false) {
     // arrange / act
@@ -388,9 +384,7 @@ TEST(HasStepSelectorChecks, unknown_node_type_returns_false) {
     ASSERT_FALSE(result);
 }
 
-// ========================================================================================
-// infer_unit
-// ========================================================================================
+// infer unit tests
 
 TEST(InferUnitChecks, number_node_dimensionless) {
     // arrange / act
@@ -1058,6 +1052,29 @@ TEST(InferUnitChecks, function_call_unknown_multi_arg_returns_empty) {
     auto result = infer_unit(*make_call("foo", make_identifier("a"), make_identifier("b")), {{"a", "V"}, {"b", "V"}});
     // assert
     ASSERT_EQ(result, "");
+}
+
+TEST(InferUnitChecks, function_call_distribution_operators_preserve_nominal_unit) {
+    // arrange / act
+    auto agauss_result = infer_unit(*make_call("agauss", make_identifier("v"), make_identifier("a"), make_identifier("n")), {{"v", "V"}, {"a", "V"}, {"n", ""}});
+    auto gauss_result = infer_unit(*make_call("gauss", make_identifier("v"), make_identifier("a")), {{"v", "V"}, {"a", ""}});
+    auto aunif_result = infer_unit(*make_call("aunif", make_identifier("v"), make_identifier("a")), {{"v", "V"}, {"a", "V"}});
+    auto unif_result = infer_unit(*make_call("unif", make_identifier("v"), make_identifier("a")), {{"v", "V"}, {"a", ""}});
+    auto uppercase_agauss_result = infer_unit(*make_call("AGAUSS", make_identifier("v"), make_identifier("a"), make_identifier("n")), {{"v", "V"}, {"a", "V"}, {"n", ""}});
+    auto uppercase_gauss_result = infer_unit(*make_call("GAUSS", make_identifier("v"), make_identifier("a")), {{"v", "V"}, {"a", ""}});
+    auto uppercase_aunif_result = infer_unit(*make_call("AUNIF", make_identifier("v"), make_identifier("a")), {{"v", "V"}, {"a", "V"}});
+    auto uppercase_unif_result = infer_unit(*make_call("UNIF", make_identifier("v"), make_identifier("a")), {{"v", "V"}, {"a", ""}});
+    auto rand_result = infer_unit(*make_call("RAND"), {});
+    // assert
+    ASSERT_EQ(agauss_result, "V");
+    ASSERT_EQ(gauss_result, "V");
+    ASSERT_EQ(aunif_result, "V");
+    ASSERT_EQ(unif_result, "V");
+    ASSERT_EQ(uppercase_agauss_result, "V");
+    ASSERT_EQ(uppercase_gauss_result, "V");
+    ASSERT_EQ(uppercase_aunif_result, "V");
+    ASSERT_EQ(uppercase_unif_result, "V");
+    ASSERT_EQ(rand_result, "");
 }
 
 TEST(InferUnitChecks, function_call_probe_key_in_context_overrides_default) {
