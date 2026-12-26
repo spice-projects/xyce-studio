@@ -66,3 +66,29 @@ Attribution statement:
 Redistribution note:
 - Keep the original copyright and license notices with the documentation.
 - If these PDFs are replaced with modified versions, include a clear change note.
+
+4) KiCad IPC API proto files
+----------------------------
+Origin:
+- Project: KiCad
+- Website: https://www.kicad.org/
+- Source repository: https://gitlab.com/kicad/code/kicad
+- Source path: api/proto
+- Pinned snapshot: tag 11.0.0-rc1, commit 119962927dfe431dd4f1f5cd3bd637b726817410
+
+Material used in this repository:
+- Core, schematic, and board type IPC API proto files in core/src/kicad/proto/
+
+Copyright:
+- Copyright KiCad Developers and contributors
+
+License:
+- GNU General Public License v3.0 or later (GPL-3.0-or-later)
+- License URL: https://www.gnu.org/licenses/gpl-3.0.html
+- Files whose upstream header names a different license retain that header and license.
+
+Attribution statement:
+- The proto files are redistributed verbatim from KiCad with their original copyright and license headers.
+
+Changes statement:
+- No changes are made to the vendored proto file contents.

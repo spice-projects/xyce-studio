@@ -9,9 +9,28 @@ add_library(kicad-proto STATIC)
 protobuf_generate(
     TARGET kicad-proto
     PROTOS
+        "${KICAD_PROTO_DIR}/board/board_types.proto"
         "${KICAD_PROTO_DIR}/common/envelope.proto"
+        "${KICAD_PROTO_DIR}/common/tasks.proto"
+        "${KICAD_PROTO_DIR}/common/commands/annotation_commands.proto"
         "${KICAD_PROTO_DIR}/common/commands/base_commands.proto"
+        "${KICAD_PROTO_DIR}/common/commands/editor_commands.proto"
+        "${KICAD_PROTO_DIR}/common/commands/library_commands.proto"
+        "${KICAD_PROTO_DIR}/common/commands/project_commands.proto"
+        "${KICAD_PROTO_DIR}/common/commands/variant_commands.proto"
         "${KICAD_PROTO_DIR}/common/types/base_types.proto"
+        "${KICAD_PROTO_DIR}/common/types/embedded_files.proto"
+        "${KICAD_PROTO_DIR}/common/types/enums.proto"
+        "${KICAD_PROTO_DIR}/common/types/jobs.proto"
+        "${KICAD_PROTO_DIR}/common/types/library_types.proto"
+        "${KICAD_PROTO_DIR}/common/types/project_settings.proto"
+        "${KICAD_PROTO_DIR}/common/types/variants.proto"
+        "${KICAD_PROTO_DIR}/common/types/wizards.proto"
+        "${KICAD_PROTO_DIR}/schematic/schematic_commands.proto"
+        "${KICAD_PROTO_DIR}/schematic/schematic_jobs.proto"
+        "${KICAD_PROTO_DIR}/schematic/schematic_rules.proto"
+        "${KICAD_PROTO_DIR}/schematic/schematic_tasks.proto"
+        "${KICAD_PROTO_DIR}/schematic/schematic_types.proto"
     IMPORT_DIRS "${KICAD_PROTO_DIR}"
     PROTOC_OUT_DIR "${KICAD_PROTO_OUT_DIR}"
 )
