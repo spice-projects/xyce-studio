@@ -553,6 +553,9 @@ app.get_by_id("add_plot_filter").wait_for_gone()
 - A Smith chart lists the diagonal entries only and hides the custom row.
 - The footer buttons are `add_plot_cancel` and `add_plot_ok`; the window close
   button dismisses the dialog without applying.
+- Every scope and expression chip carries its tooltip text as the native Albor
+  hover tip; a scope-relative expression exposes the full name in its semantic
+  description, which the hover scenario in `expression_tooltip_test.py` checks.
 
 ### Read a Fourier results table (from `charts_test.py`)
 
