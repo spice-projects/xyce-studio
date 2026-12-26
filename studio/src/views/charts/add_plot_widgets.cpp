@@ -115,7 +115,10 @@ namespace
 } // namespace
 
 studio::ExpressionChip::ExpressionChip(albor::BindingEngine* engine, albor::TextEngine* text, std::string label, std::string name, const albor::Color dot_color, const bool selected, std::string explicit_id) :
-    albor::Widget(engine, std::move(explicit_id)), m_text(text), m_label(std::move(label)), m_name(std::move(name)), m_dot_color(dot_color), m_selected(selected) {}
+    albor::Widget(engine, std::move(explicit_id)), m_text(text), m_label(std::move(label)), m_name(std::move(name)), m_dot_color(dot_color), m_selected(selected) {
+    // the tooltip reveals the full expression name, falling back to the label when absent
+    set_tooltip(m_name.empty() ? m_label : m_name);
+}
 
 void studio::ExpressionChip::set_selected(const bool selected) {
     // an unchanged state repaints nothing
@@ -259,7 +262,10 @@ albor::SemanticNode studio::ExpressionChip::semantic_node() const {
 }
 
 studio::ScopeChip::ScopeChip(albor::BindingEngine* engine, albor::TextEngine* text, std::string label, std::string kind, const int count, std::string explicit_id) :
-    albor::Widget(engine, std::move(explicit_id)), m_text(text), m_label(std::move(label)), m_kind(std::move(kind)), m_count(count) {}
+    albor::Widget(engine, std::move(explicit_id)), m_text(text), m_label(std::move(label)), m_kind(std::move(kind)), m_count(count) {
+    // the tooltip names the scope and how many expressions it contains
+    set_tooltip("Open " + m_label + " (" + std::to_string(m_count) + " expressions)");
+}
 
 void studio::ScopeChip::set_on_clicked(std::function<void()> handler) { m_on_clicked = std::move(handler); }
 
