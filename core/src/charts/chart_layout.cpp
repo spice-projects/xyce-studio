@@ -51,8 +51,23 @@ namespace
     // implot ImRemap: linear remap of v from [v0, v1] into [r0, r1]
     float im_remap(const float v, const float v0, const float v1, const float r0, const float r1) { return r0 + (v - v0) * (r1 - r0) / (v1 - v0); }
 
+    // significant digits that keep adjacent ticks distinct at the given spacing, capped for display
+    int tick_precision(const double range_min, const double range_max, const double spacing) {
+        // largest magnitude the axis labels
+        const double magnitude = std::max(std::fabs(range_min), std::fabs(range_max));
+        // keep the default precision on degenerate inputs
+        if (magnitude <= 0.0 || spacing <= 0.0)
+            return 3;
+        // digits of the largest magnitude label
+        const int magnitude_digits = static_cast<int>(std::floor(std::log10(magnitude) + 1e-9)) + 1;
+        // decimal places needed to resolve one tick step
+        const int decimals = static_cast<int>(std::ceil(-std::log10(spacing) - 1e-9));
+        // clamp between the default precision and the display cap
+        return std::clamp(magnitude_digits + decimals, 3, 6);
+    }
+
     // format one tick label through the shared si metric formatter
-    std::string format_tick_label(const double value, const std::string& unit) { return ChartEngine::format_metric(value, unit); }
+    std::string format_tick_label(const double value, const std::string& unit, const int significant_digits = 3) { return ChartEngine::format_metric(value, unit, significant_digits); }
 
     // implot Locator_Default: evenly spaced nice ticks with minor subdivisions
     void locator_default(std::vector<ChartTick>& ticks, const double range_min, const double range_max, const float pixels, const bool vertical, const std::string& unit, const ChartLayout::TextMeasurer& measure) {
@@ -68,6 +83,8 @@ namespace
         // nice interval covering the visible range
         const double nice_range = nice_num((range_max - range_min) * 0.99, false);
         const double interval = nice_num(nice_range / (n_major - 1), true);
+        // significant digits that keep adjacent tick labels distinct
+        const int significant_digits = tick_precision(range_min, range_max, interval / N_MINOR);
         // expand the tick span to whole intervals on both ends
         const double graphmin = std::floor(range_min / interval) * interval;
         const double graphmax = std::ceil(range_max / interval) * interval;
@@ -94,7 +111,7 @@ namespace
                 tick.value = major;
                 tick.major = true;
                 tick.show_label = true;
-                tick.label = format_tick_label(major, unit);
+                tick.label = format_tick_label(major, unit, significant_digits);
                 tick.label_width = measure(tick.label);
                 total_size += vertical ? CHART_TEXT_HEIGHT : tick.label_width;
                 ticks.push_back(tick);
@@ -109,7 +126,7 @@ namespace
                     tick.value = minor;
                     tick.major = false;
                     tick.show_label = true;
-                    tick.label = format_tick_label(minor, unit);
+                    tick.label = format_tick_label(minor, unit, significant_digits);
                     tick.label_width = measure(tick.label);
                     total_size += vertical ? CHART_TEXT_HEIGHT : tick.label_width;
                     ticks.push_back(tick);

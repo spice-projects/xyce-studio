@@ -126,7 +126,7 @@ namespace
     }
 } // namespace
 
-std::string ChartEngine::format_metric(const double value, const std::string_view unit) {
+std::string ChartEngine::format_metric(const double value, const std::string_view unit, const int significant_digits) {
     // dividers
     static constexpr double v[] = {1e9, 1e6, 1e3, 1.0, 1e-3, 1e-6, 1e-9, 1e-12};
     // prefixes (SI, µ for micro)
@@ -134,6 +134,8 @@ std::string ChartEngine::format_metric(const double value, const std::string_vie
     // zero value: prefix and unit, no separator
     if (std::fabs(value) < 1e-12)
         return std::format("0{}", unit);
+    // clamp the significant digit count to a valid general-format precision
+    const int precision = std::max(1, significant_digits);
     // loop scales
     for (int i = 0; i < 8; ++i) {
         // check we should format value with this scale
@@ -143,12 +145,12 @@ std::string ChartEngine::format_metric(const double value, const std::string_vie
             // mantissa rounding up to the next decade belongs to the next prefix (avoids 1e+03uA for 1mA)
             if (std::fabs(scaled) >= 999.5 && i > 0) {
                 scaled /= 1000.0;
-                return std::format("{:.3g} {}{}", scaled, p[i - 1], unit);
+                return std::format("{:.{}g} {}{}", scaled, precision, p[i - 1], unit);
             }
-            return std::format("{:.3g} {}{}", scaled, p[i], unit);
+            return std::format("{:.{}g} {}{}", scaled, precision, p[i], unit);
         }
     }
-    return std::format("{:.3g} {}{}", value / v[7], p[7], unit);
+    return std::format("{:.{}g} {}{}", value / v[7], precision, p[7], unit);
 }
 
 std::vector<double> ChartEngine::log2_major_ticks(const double x_left, const double x_right, const int max_ticks) {
