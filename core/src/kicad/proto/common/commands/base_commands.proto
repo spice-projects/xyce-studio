@@ -13,8 +13,8 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
  * General Public License for more details.
  *
- * You should have received a copy of the GNU General Public License along
- * with this program.  If not, see <http://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
 syntax = "proto3";
@@ -22,6 +22,7 @@ syntax = "proto3";
 package kiapi.common.commands;
 
 import "common/types/base_types.proto";
+import "common/types/enums.proto";
 
 message GetVersion
 {
@@ -48,4 +49,77 @@ message GetKiCadBinaryPath
 message PathResponse
 {
   string path = 1;
+}
+
+// returns kiapi.common.types.Box2
+message GetTextExtents
+{
+  // A temporary text item to calculate the bounding box for
+  kiapi.common.types.Text text = 1;
+}
+
+message TextOrTextBox
+{
+  oneof inner {
+    kiapi.common.types.Text text = 1;
+    kiapi.common.types.TextBox textbox = 2;
+  }
+}
+
+// Render the given text object(s) as shapes.  Depending on whether the text is using
+// the KiCad stroke font or a custom font, the response will be a compound shape containing
+// a set of polygons or a set of segments.
+message GetTextAsShapes
+{
+  repeated TextOrTextBox text = 1;
+}
+
+message TextWithShapes
+{
+  TextOrTextBox text = 1;
+
+  kiapi.common.types.CompoundShape shapes = 2;
+}
+
+message GetTextAsShapesResponse
+{
+  repeated TextWithShapes text_with_shapes = 1;
+}
+
+// Return a writeable path that a plugin can use for storing persistent data such as configuration
+// files, etc.  This path may not yet exist; actual creation of the directory for a given plugin is
+// up to the plugin itself.  Files in this path will not be modified if the plugin is uninstalled or
+// upgraded.
+//
+// Returns StringResponse
+message GetPluginSettingsPath
+{
+  // The identifier of the plugin
+  string identifier = 1;
+}
+
+message StringResponse
+{
+  string response = 1;
+}
+
+// Returns the set of well-known filesystem paths used by KiCad.
+// These paths are not guaranteed to actually exist or be accessible to an API client.
+// The meaning of these paths and their actual location are not API guarantees.
+// Returns GetPathsResponse
+message GetPaths
+{
+}
+
+message PathEntry
+{
+  kiapi.common.types.PathType type = 1;
+
+  // Absolute path in platform-native form; may not exist on disk
+  string path = 2;
+}
+
+message GetPathsResponse
+{
+  repeated PathEntry paths = 1;
 }

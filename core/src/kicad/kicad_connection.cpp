@@ -21,6 +21,11 @@ namespace
     constexpr int REQUEST_TIMEOUT_MS = 30000;
 } // namespace
 
+KiCadApiError::KiCadApiError(kiapi::common::ApiStatusCode status, const std::string& message) :
+    std::runtime_error(message), m_status(status) {}
+
+kiapi::common::ApiStatusCode KiCadApiError::status() const noexcept { return m_status; }
+
 KiCadConnection::KiCadConnection(std::string socket_url, std::string token, std::string client_name) :
     m_token(std::move(token)), m_client_name(std::move(client_name)) {
     // open a REQ socket for the request/reply exchange
@@ -103,32 +108,34 @@ std::string KiCadConnection::get_kicad_binary_path(const std::string& binary_nam
     kiapi::common::commands::GetKiCadBinaryPath command;
     command.set_binary_name(binary_name);
     // exchange the command and unpack the path response
-    kiapi::common::commands::PathResponse path_response;
-    exchange(command, &path_response);
+    const auto path_response = request<kiapi::common::commands::PathResponse>(command);
     // exit
     return path_response.path();
 }
 
 std::string KiCadConnection::get_version() {
-    // build the request command
-    kiapi::common::commands::GetVersion command;
-    // exchange the command and unpack the version response
-    kiapi::common::commands::GetVersionResponse version_response;
-    exchange(command, &version_response);
-    // reference the reported version
-    const auto& version = version_response.version();
-    // prefer the full identifier string when present
+    // read the structured version and prefer its full identifier
+    const auto version = get_version_info();
     if (!version.full_version().empty())
         return version.full_version();
     // fall back to a composed major.minor.patch string
     return std::to_string(version.major()) + "." + std::to_string(version.minor()) + "." + std::to_string(version.patch());
 }
 
+kiapi::common::types::KiCadVersion KiCadConnection::get_version_info() {
+    // build the request command
+    kiapi::common::commands::GetVersion command;
+    // exchange the command and unpack the version response
+    const auto version_response = request<kiapi::common::commands::GetVersionResponse>(command);
+    // exit
+    return version_response.version();
+}
+
 void KiCadConnection::ping() {
     // build the request command
     kiapi::common::commands::Ping command;
     // exchange the command without expecting a payload
-    exchange(command, nullptr);
+    request(command);
 }
 
 void KiCadConnection::exchange(const google::protobuf::Message& command, google::protobuf::Message* response) {
@@ -175,8 +182,8 @@ void KiCadConnection::exchange(const google::protobuf::Message& command, google:
         std::string error = "KiCad API request failed";
         if (!api_response.status().error_message().empty())
             error += ": " + api_response.status().error_message();
-        // throw with the composed message
-        throw std::runtime_error(error);
+        // throw with the preserved status code and composed message
+        throw KiCadApiError(api_response.status().status(), error);
     }
     // unpack the response payload when a destination was provided
     if (response != nullptr && !api_response.message().UnpackTo(response))
