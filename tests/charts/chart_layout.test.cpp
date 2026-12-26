@@ -24,9 +24,9 @@ TEST(ChartZoomLayoutTest, vertical_zoom_window_produces_ascending_axis_ranges) {
     StepInformation step_information({"time"}, {{}}, {{0.0, 10.0}});
     ChartEngine engine(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
     engine.plot_series({expression_manager.expressions()[1]});
-    // act — a band selected in the lower half of the plot (ratios from the top)
+    // act
     engine.update_zoom_window(0.2, 0.4, 0.55, 0.76);
-    // assert — the y axis stores an ascending value window between the band edges
+    // assert
     const auto& axes = engine.axes();
     ASSERT_LT(axes[0].plot_min_value, axes[0].plot_max_value);
     // visual range is the series range padded by 3% on both ends
@@ -63,7 +63,7 @@ TEST(ChartLayoutLimitsTest, logarithmic_limits_clamp_non_positive_left) {
     engine.plot_series({});
     // act
     const auto [left_value, right_value] = clamped_abscissa_limits(engine);
-    // assert — the left limit becomes a tiny fraction of the right limit
+    // assert
     ASSERT_NEAR(left_value, 1e-5, 1e-12);
     ASSERT_NEAR(right_value, 10.0, 1e-9);
 }
@@ -80,7 +80,7 @@ TEST(ChartLayoutLimitsTest, logarithmic_limits_avoid_degenerate_range) {
     engine.plot_series({});
     // act
     const auto [left_value, right_value] = clamped_abscissa_limits(engine);
-    // assert — equal limits expand so the axis keeps a usable range
+    // assert
     ASSERT_NEAR(left_value, 2.0, 1e-9);
     ASSERT_NEAR(right_value, 4.0, 1e-9);
 }
@@ -98,7 +98,7 @@ TEST(ChartLayoutGeometryTest, frame_insets_canvas_and_reserves_x_axis_strip) {
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
     // act
     const ChartFrame frame = layout.build(engine, 800.0f, 600.0f);
-    // assert — canvas is inset by the plot padding on every side
+    // assert
     ASSERT_NEAR(frame.frame_w, 800.0f, 1e-6);
     ASSERT_NEAR(frame.frame_h, 600.0f, 1e-6);
     // the x axis strip below the plot holds one text line plus label padding
@@ -127,18 +127,15 @@ TEST(ChartLayoutGeometryTest, legend_shrinks_canvas_and_is_positioned_south) {
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
     // act
     const ChartFrame frame = layout.build(engine, 800.0f, 600.0f);
-    // assert — one legend entry of six characters
+    // assert
     ASSERT_EQ(frame.legend.size(), 1u);
     // horizontal legend size: inner padding, icon per entry, labels and spacing
     ASSERT_NEAR(frame.legend_w, 2.0f * 8.0f + 14.0f + 6.0f * 7.0f, 1e-6);
     ASSERT_NEAR(frame.legend_h, 2.0f * 4.0f + 14.0f, 1e-6);
-    // the legend is centered horizontally and sits below the abscissa tick
-    // label band, like the settled implot render (legend anchored to the
-    // canvas south edge, never overlapping the tick labels)
+    // the legend is centered and anchored to the canvas south edge below the labels
     ASSERT_NEAR(frame.legend_x, (800.0f - frame.legend_w) * 0.5f, 1e-6);
     ASSERT_NEAR(frame.legend_y, 10.0f + 580.0f - frame.legend_h, 1e-6);
-    // the canvas reserves the legend block (legend height plus legend padding)
-    // below the x axis strip before the plot rect is computed
+    // the canvas reserves the legend block below the x axis strip before the plot rect
     ASSERT_NEAR(frame.plot_h, 580.0f - (14.0f + 6.0f) - (22.0f + 6.0f), 1e-6);
     ASSERT_NEAR(frame.x_datum, 10.0f + frame.plot_h, 1e-6);
 }
@@ -158,7 +155,7 @@ TEST(ChartLayoutGeometryTest, left_pad_reserves_y_tick_label_width) {
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
     // act
     const ChartFrame frame = layout.build(engine, 800.0f, 600.0f);
-    // assert — the widest shown y label drives the left pad (420 mA is 6 chars)
+    // assert
     ASSERT_NEAR(frame.plot_x, 10.0f + 6.0f * 7.0f + 6.0f, 1e-3);
     ASSERT_NEAR(frame.y_axes[0].datum, frame.plot_x, 1e-3);
 }
@@ -176,7 +173,7 @@ TEST(ChartLayoutTicksTest, linear_locator_places_majors_and_minors) {
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
     // act
     const ChartFrame frame = layout.build(engine, 800.0f, 600.0f);
-    // assert — ticks cover the range with major ticks carrying labels
+    // assert
     ASSERT_FALSE(frame.x_ticks.empty());
     const ChartTick& first = frame.x_ticks.front();
     ASSERT_NEAR(first.value, 0.0, 1e-9);
@@ -206,7 +203,7 @@ TEST(ChartLayoutTicksTest, linear_locator_major_grid_is_unconditional_and_inside
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
     // act
     const ChartFrame frame = layout.build(engine, 800.0f, 600.0f);
-    // assert — every major grid line keeps full alpha and stays in the plot
+    // assert
     ASSERT_FALSE(frame.x_grid.empty());
     for (const auto& line : frame.x_grid) {
         // check that major grid lines have full alpha
@@ -234,7 +231,7 @@ TEST(ChartLayoutSeriesTest, linear_series_points_map_to_pixel_coordinates) {
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
     // act
     const ChartFrame frame = layout.build(engine, 800.0f, 600.0f);
-    // assert — one series run with all decimated samples
+    // assert
     ASSERT_EQ(frame.series.size(), 1u);
     const ChartSeriesFrame& run = frame.series[0];
     ASSERT_EQ(run.name, "V(out)");
@@ -262,7 +259,7 @@ TEST(ChartLayoutSeriesTest, logarithmic_series_points_map_logarithmically) {
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
     // act
     const ChartFrame frame = layout.build(engine, 800.0f, 600.0f);
-    // assert — the 10.0 sample sits one third along the log axis
+    // assert
     ASSERT_EQ(frame.series.size(), 1u);
     const ChartSeriesFrame& run = frame.series[0];
     ASSERT_NEAR(run.points[1].x, frame.plot_x + frame.plot_w / 3.0f, 1e-3);
@@ -271,7 +268,7 @@ TEST(ChartLayoutSeriesTest, logarithmic_series_points_map_logarithmically) {
 }
 
 TEST(ChartLayoutSeriesTest, multi_axis_series_map_to_their_own_axis) {
-    // arrange — two series with different units claim separate y axes
+    // arrange
     std::vector<double> abscissa_data = {0.0, 1.0, 2.0, 3.0};
     std::vector<double> voltage_data = {1.0, 2.0, 3.0, 4.0};
     std::vector<double> current_data = {0.1, 0.2, 0.3, 0.4};
@@ -287,7 +284,7 @@ TEST(ChartLayoutSeriesTest, multi_axis_series_map_to_their_own_axis) {
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
     // act
     const ChartFrame frame = layout.build(engine, 800.0f, 600.0f);
-    // assert — both axes are enabled with the y2 datum at the plot right edge
+    // assert
     ASSERT_TRUE(frame.y_axes[0].enabled);
     ASSERT_TRUE(frame.y_axes[1].enabled);
     ASSERT_TRUE(frame.y_axes[1].opposite);
@@ -301,7 +298,7 @@ TEST(ChartLayoutSeriesTest, multi_axis_series_map_to_their_own_axis) {
 }
 
 TEST(ChartLayoutLimitsTest, descending_sweep_maps_larger_values_toward_the_west_edge) {
-    // arrange — step ranges describing a descending sweep
+    // arrange
     std::vector<double> abscissa_data = {5.0, 4.0, 3.0, 2.0, 1.0, 0.0};
     std::vector<double> voltage_data = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
     std::vector<std::pair<size_t, size_t>> step_slices = {{0, 6}};
@@ -315,12 +312,11 @@ TEST(ChartLayoutLimitsTest, descending_sweep_maps_larger_values_toward_the_west_
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
     // act
     const ChartFrame frame = layout.build(engine, 800.0f, 600.0f);
-    // assert — the locator produced usable ticks on the reversed bounds
+    // assert
     ASSERT_FALSE(frame.x_ticks.empty());
     for (const auto& tick : frame.x_ticks)
         ASSERT_TRUE(std::isfinite(tick.pixel_pos));
-    // the largest tick value sits at the plot west edge and the smallest at
-    // the east edge
+    // the largest tick value sits at the west plot edge and the smallest at the east edge
     double largest_value = frame.x_ticks.front().value;
     double smallest_value = largest_value;
     float position_of_largest = frame.x_ticks.front().pixel_pos;
@@ -336,8 +332,7 @@ TEST(ChartLayoutLimitsTest, descending_sweep_maps_larger_values_toward_the_west_
         }
     }
     EXPECT_LT(position_of_largest, position_of_smallest);
-    // the plotted series maps into the same plot rect with the largest
-    // sample value at the west edge
+    // the plotted series maps into the same plot rect with its largest sample at the west edge
     ASSERT_EQ(frame.series.size(), 1u);
     const auto& run = frame.series.front();
     ASSERT_EQ(run.points.size(), 6u);
@@ -345,7 +340,7 @@ TEST(ChartLayoutLimitsTest, descending_sweep_maps_larger_values_toward_the_west_
 }
 
 TEST(ChartLayoutLimitsTest, non_finite_samples_split_the_series_into_contiguous_segments) {
-    // arrange — a series carrying one nan sample between finite samples
+    // arrange
     std::vector<double> abscissa_data = {0.0, 1.0, 2.0};
     std::vector<double> voltage_data = {1.0, std::nan(""), 3.0};
     std::vector<std::pair<size_t, size_t>> step_slices = {{0, 3}};
@@ -359,8 +354,7 @@ TEST(ChartLayoutLimitsTest, non_finite_samples_split_the_series_into_contiguous_
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
     // act
     const ChartFrame frame = layout.build(engine, 800.0f, 600.0f);
-    // assert — the polyline breaks across the gap: one run per contiguous
-    // finite segment, never a segment bridging the missing sample
+    // assert
     ASSERT_EQ(frame.series.size(), 2u);
     for (const auto& run : frame.series) {
         ASSERT_EQ(run.points.size(), 1u);
@@ -370,7 +364,7 @@ TEST(ChartLayoutLimitsTest, non_finite_samples_split_the_series_into_contiguous_
 }
 
 TEST(ChartLayoutLimitsTest, non_positive_abscissas_split_the_log_series_into_contiguous_segments) {
-    // arrange — a decade abscissa whose samples include non-positive values
+    // arrange
     std::vector<double> abscissa_data = {1.0, -1.0, 10.0, 100.0};
     std::vector<double> voltage_data = {1.0, 2.0, 3.0, 4.0};
     std::vector<std::pair<size_t, size_t>> step_slices = {{0, 4}};
@@ -384,7 +378,7 @@ TEST(ChartLayoutLimitsTest, non_positive_abscissas_split_the_log_series_into_con
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
     // act
     const ChartFrame frame = layout.build(engine, 800.0f, 600.0f);
-    // assert — the non-positive sample breaks the polyline into two segments
+    // assert
     ASSERT_EQ(frame.series.size(), 2u);
     ASSERT_EQ(frame.series.front().points.size(), 1u);
     ASSERT_EQ(frame.series.back().points.size(), 2u);
@@ -396,7 +390,7 @@ TEST(ChartLayoutLimitsTest, non_positive_abscissas_split_the_log_series_into_con
 }
 
 TEST(ChartLayoutLimitsTest, flat_series_still_gets_a_usable_ordinate_scale) {
-    // arrange — a constant valued series produces a zero width ordinate range
+    // arrange
     std::vector<double> abscissa_data = {0.0, 1.0, 2.0};
     std::vector<double> voltage_data = {2.0, 2.0, 2.0};
     std::vector<std::pair<size_t, size_t>> step_slices = {{0, 3}};
@@ -410,8 +404,7 @@ TEST(ChartLayoutLimitsTest, flat_series_still_gets_a_usable_ordinate_scale) {
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
     // act
     const ChartFrame frame = layout.build(engine, 800.0f, 600.0f);
-    // assert — the degenerate range was expanded by half a unit like the
-    // implot fit, so the axis carries tick marks and labels
+    // assert
     ASSERT_FALSE(frame.y_axes[0].ticks.empty());
     for (const auto& tick : frame.y_axes[0].ticks)
         ASSERT_TRUE(std::isfinite(tick.pixel_pos));
@@ -421,7 +414,7 @@ TEST(ChartLayoutLimitsTest, flat_series_still_gets_a_usable_ordinate_scale) {
 }
 
 TEST(ChartLayoutLimitsTest, single_point_sweep_still_gets_a_usable_abscissa_scale) {
-    // arrange — a sweep whose abscissa range is a single point
+    // arrange
     std::vector<double> abscissa_data = {2.0};
     std::vector<double> voltage_data = {1.0};
     std::vector<std::pair<size_t, size_t>> step_slices = {{0, 1}};
@@ -435,8 +428,7 @@ TEST(ChartLayoutLimitsTest, single_point_sweep_still_gets_a_usable_abscissa_scal
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
     // act
     const ChartFrame frame = layout.build(engine, 800.0f, 600.0f);
-    // assert — the degenerate abscissa range is expanded by half a unit and
-    // the axis carries tick marks
+    // assert
     ASSERT_FALSE(frame.x_ticks.empty());
     for (const auto& tick : frame.x_ticks)
         ASSERT_TRUE(std::isfinite(tick.pixel_pos));
@@ -446,7 +438,7 @@ TEST(ChartLayoutLimitsTest, single_point_sweep_still_gets_a_usable_abscissa_scal
 }
 
 TEST(ChartLayoutLimitsTest, descending_log_sweep_keeps_the_reversed_bounds_for_the_layout) {
-    // arrange — a descending decade sweep whose lower bound is non positive
+    // arrange
     std::vector<double> abscissa_data = {1.0, 0.5, -1.0};
     std::vector<double> voltage_data = {1.0, 0.75, 0.25};
     std::vector<std::pair<size_t, size_t>> step_slices = {{0, 3}};
@@ -460,7 +452,7 @@ TEST(ChartLayoutLimitsTest, descending_log_sweep_keeps_the_reversed_bounds_for_t
     ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
     // act
     const ChartFrame frame = layout.build(engine, 800.0f, 600.0f);
-    // assert — the locator produced usable ticks on the clamped reversed bounds
+    // assert
     ASSERT_FALSE(frame.x_ticks.empty());
     for (const auto& tick : frame.x_ticks)
         ASSERT_TRUE(std::isfinite(tick.pixel_pos));
@@ -474,4 +466,166 @@ TEST(ChartLayoutLimitsTest, descending_log_sweep_keeps_the_reversed_bounds_for_t
         }
     }
     EXPECT_LT(position_of_largest, frame.plot_x + frame.plot_w * 0.5f);
+}
+
+TEST(ChartLayoutTicksTest, zoomed_x_axis_labels_stay_distinct) {
+    // arrange
+    std::vector<double> abscissa_data = {0.0, 1.0};
+    std::vector<double> voltage_data = {0.0, 1.0};
+    std::vector<std::pair<size_t, size_t>> step_slices = {{0, 2}};
+    std::vector<AnyExpression> expressions;
+    expressions.emplace_back(Expression<double>("time", std::move(abscissa_data), step_slices, "s"));
+    expressions.emplace_back(Expression<double>("V(out)", std::move(voltage_data), step_slices, "V"));
+    ExpressionManager expression_manager(expressions, step_slices);
+    StepInformation step_information({"time"}, {{}}, {{0.0, 1.0}});
+    ChartEngine engine(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
+    engine.plot_series({expression_manager.expressions()[1]});
+    // zoom into the narrow time window around 171 us
+    engine.update_zoom_window(0.0001712, 0.0001718, -1.0, -1.0);
+    ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
+    // act
+    const ChartFrame frame = layout.build(engine, 800.0f, 600.0f);
+    // assert
+    std::vector<std::string> labels;
+    for (const auto& tick : frame.x_ticks) {
+        if (tick.show_label)
+            labels.push_back(tick.label);
+    }
+    ASSERT_GE(labels.size(), 2u);
+    for (size_t i = 0; i < labels.size(); ++i) {
+        for (size_t j = i + 1; j < labels.size(); ++j)
+            EXPECT_NE(labels[i], labels[j]);
+    }
+}
+
+TEST(ChartLayoutTicksTest, zoomed_y_axis_labels_stay_distinct) {
+    // arrange
+    std::vector<double> abscissa_data = {0.0, 1.0};
+    std::vector<double> voltage_data = {0.0, 1.0};
+    std::vector<std::pair<size_t, size_t>> step_slices = {{0, 2}};
+    std::vector<AnyExpression> expressions;
+    expressions.emplace_back(Expression<double>("time", std::move(abscissa_data), step_slices, "s"));
+    expressions.emplace_back(Expression<double>("V(out)", std::move(voltage_data), step_slices, "V"));
+    ExpressionManager expression_manager(expressions, step_slices);
+    StepInformation step_information({"time"}, {{}}, {{0.0, 1.0}});
+    ChartEngine engine(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
+    engine.plot_series({expression_manager.expressions()[1]});
+    // zoom into the narrow voltage window around 488 mV
+    engine.update_zoom_window(-1.0, -1.0, 0.51066037735849057, 0.5108490566037736);
+    ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
+    // act
+    const ChartFrame frame = layout.build(engine, 800.0f, 600.0f);
+    // assert
+    std::vector<std::string> labels;
+    for (const auto& tick : frame.y_axes[0].ticks) {
+        if (tick.show_label)
+            labels.push_back(tick.label);
+    }
+    ASSERT_GE(labels.size(), 2u);
+    for (size_t i = 0; i < labels.size(); ++i) {
+        for (size_t j = i + 1; j < labels.size(); ++j)
+            EXPECT_NE(labels[i], labels[j]);
+    }
+}
+
+TEST(ChartLayoutTicksTest, zoomed_negative_y_axis_labels_stay_distinct) {
+    // arrange
+    std::vector<double> abscissa_data = {0.0, 1.0};
+    std::vector<double> voltage_data = {0.0, -1.0};
+    std::vector<std::pair<size_t, size_t>> step_slices = {{0, 2}};
+    std::vector<AnyExpression> expressions;
+    expressions.emplace_back(Expression<double>("time", std::move(abscissa_data), step_slices, "s"));
+    expressions.emplace_back(Expression<double>("V(out)", std::move(voltage_data), step_slices, "V"));
+    ExpressionManager expression_manager(expressions, step_slices);
+    StepInformation step_information({"time"}, {{}}, {{0.0, 1.0}});
+    ChartEngine engine(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
+    engine.plot_series({expression_manager.expressions()[1]});
+    // zoom into the narrow negative voltage window around 488 mV
+    engine.update_zoom_window(-1.0, -1.0, 0.4891509433962264, 0.48933962264150944);
+    ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
+    // act
+    const ChartFrame frame = layout.build(engine, 800.0f, 600.0f);
+    // assert
+    std::vector<std::string> labels;
+    for (const auto& tick : frame.y_axes[0].ticks) {
+        if (tick.show_label)
+            labels.push_back(tick.label);
+    }
+    ASSERT_GE(labels.size(), 2u);
+    for (size_t i = 0; i < labels.size(); ++i) {
+        for (size_t j = i + 1; j < labels.size(); ++j)
+            EXPECT_NE(labels[i], labels[j]);
+    }
+}
+
+TEST(ChartLayoutTicksTest, crowded_axis_still_prunes_alternating_labels) {
+    // arrange
+    std::vector<double> abscissa_data = {0.0, 10.0};
+    std::vector<double> voltage_data = {0.0, 10.0};
+    std::vector<std::pair<size_t, size_t>> step_slices = {{0, 2}};
+    std::vector<AnyExpression> expressions;
+    expressions.emplace_back(Expression<double>("time", std::move(abscissa_data), step_slices, "s"));
+    expressions.emplace_back(Expression<double>("V(out)", std::move(voltage_data), step_slices, "V"));
+    ExpressionManager expression_manager(expressions, step_slices);
+    StepInformation step_information({"time"}, {{}}, {{0.0, 10.0}});
+    ChartEngine engine(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
+    engine.plot_series({expression_manager.expressions()[1]});
+    ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
+    // act
+    const ChartFrame frame = layout.build(engine, 200.0f, 600.0f);
+    // assert
+    bool has_shown = false;
+    bool has_hidden = false;
+    for (const auto& tick : frame.x_ticks) {
+        if (tick.show_label)
+            has_shown = true;
+        else
+            has_hidden = true;
+    }
+    EXPECT_TRUE(has_shown);
+    EXPECT_TRUE(has_hidden);
+}
+
+TEST(ChartLayoutTicksTest, deep_zoom_caps_label_precision_at_six_digits) {
+    // arrange
+    std::vector<double> abscissa_data = {0.0, 1.0};
+    std::vector<double> voltage_data = {1.2345678, 1.2345679};
+    std::vector<std::pair<size_t, size_t>> step_slices = {{0, 2}};
+    std::vector<AnyExpression> expressions;
+    expressions.emplace_back(Expression<double>("time", std::move(abscissa_data), step_slices, "s"));
+    expressions.emplace_back(Expression<double>("V(out)", std::move(voltage_data), step_slices, "V"));
+    ExpressionManager expression_manager(expressions, step_slices);
+    StepInformation step_information({"time"}, {{}}, {{0.0, 1.0}});
+    ChartEngine engine(&expression_manager, &step_information, AbscissaScale::LINEAR, 1000);
+    engine.plot_series({expression_manager.expressions()[1]});
+    ChartLayout layout([](const std::string& text) { return static_cast<float>(text.size()) * 7.0f; });
+    // act
+    const ChartFrame frame = layout.build(engine, 800.0f, 600.0f);
+    // assert
+    std::vector<std::string> labels;
+    for (const auto& tick : frame.y_axes[0].ticks) {
+        if (tick.show_label)
+            labels.push_back(tick.label);
+    }
+    ASSERT_FALSE(labels.empty());
+    EXPECT_EQ(labels.front(), "1.23457 V");
+    for (const auto& label : labels) {
+        int digits = 0;
+        for (const char character : label) {
+            if (character >= '0' && character <= '9')
+                ++digits;
+        }
+        EXPECT_LE(digits, 6);
+    }
+}
+
+TEST(ChartFormatTest, metric_honors_precision_and_clamps) {
+    // arrange
+    const double value = 1.23456;
+    // act
+    const std::string precise = ChartEngine::format_metric(value, "A", 5);
+    const std::string clamped = ChartEngine::format_metric(value, "A", 0);
+    // assert
+    EXPECT_EQ(precise, "1.2346 A");
+    EXPECT_EQ(clamped, "1 A");
 }
