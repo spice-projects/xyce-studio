@@ -633,8 +633,10 @@ TEST(KiCadSessionChecks, kicad_10_still_uses_the_cli_netlist_source) {
         script << "  if \"!prev!\"==\"--output\" set \"out=%%~a\"\n";
         script << "  set \"prev=%%~a\"\n";
         script << ")\n";
-        script << "echo CLI1 1 0 1> \"!out!\"\n";
-        script << "echo .END>> \"!out!\"\n";
+        script << "(\n";
+        script << "    echo CLI1 1 0 1\n";
+        script << "    echo .END\n";
+        script << ") > \"!out!\"\n";
     }
 #else
     const std::filesystem::path cli_path = project_dir / "fake-kicad-cli";
@@ -870,8 +872,10 @@ TEST(KiCadApiNetlistSourceChecks, unsupported_export_job_falls_back_to_cli) {
         script << "  if \"!prev!\"==\"--output\" set \"out=%%~a\"\n";
         script << "  set \"prev=%%~a\"\n";
         script << ")\n";
-        script << "echo FALLBACK1 1 0 1> \"!out!\"\n";
-        script << "echo .END>> \"!out!\"\n";
+        script << "(\n";
+        script << "    echo FALLBACK1 1 0 1\n";
+        script << "    echo .END\n";
+        script << ") > \"!out!\"\n";
     }
 #else
     const std::filesystem::path cli_path = project_dir / "fake-kicad-cli";
