@@ -358,6 +358,114 @@ TEST(XyceBuiltinsChecks, builtin_if_preserves_complex_branches) {
     ASSERT_EQ(as_complex_vector(mixed_branch), (std::vector<std::complex<double>>{{1.0, 2.0}, {20.0, 0.0}}));
 }
 
+TEST(XyceBuiltinsChecks, statistical_builtins_return_nominal_and_mean_values) {
+    // arrange
+    const auto& functions = BUILTIN_FUNCTIONS;
+    // act
+    const auto agauss_two = scalar<double>(functions.at("agauss")({expression_value(5.0), expression_value(0.1)}));
+    const auto agauss_three = scalar<double>(functions.at("agauss")({expression_value(5.0), expression_value(0.1), expression_value(3.0)}));
+    const auto gauss_two = scalar<double>(functions.at("gauss")({expression_value(5.0), expression_value(0.1)}));
+    const auto gauss_three = scalar<double>(functions.at("gauss")({expression_value(5.0), expression_value(0.1), expression_value(3.0)}));
+    const auto aunif_value = scalar<double>(functions.at("aunif")({expression_value(-2.5), expression_value(0.1)}));
+    const auto unif_value = scalar<double>(functions.at("unif")({expression_value(-2.5), expression_value(0.1)}));
+    const auto rand_value = scalar<double>(functions.at("rand")({}));
+    // assert
+    ASSERT_DOUBLE_EQ(agauss_two, 5.0);
+    ASSERT_DOUBLE_EQ(agauss_three, 5.0);
+    ASSERT_DOUBLE_EQ(gauss_two, 5.0);
+    ASSERT_DOUBLE_EQ(gauss_three, 5.0);
+    ASSERT_DOUBLE_EQ(aunif_value, -2.5);
+    ASSERT_DOUBLE_EQ(unif_value, -2.5);
+    ASSERT_DOUBLE_EQ(rand_value, 0.5);
+}
+
+TEST(XyceBuiltinsChecks, statistical_builtins_preserve_vector_nominal_values) {
+    // arrange
+    const auto& functions = BUILTIN_FUNCTIONS;
+    const auto nominal = expression_value(std::vector<double>{1.0, 2.0, 3.0});
+    // act
+    const auto agauss_result = functions.at("agauss")({nominal, expression_value(0.1), expression_value(3.0)});
+    const auto gauss_result = functions.at("gauss")({nominal, expression_value(0.1)});
+    const auto aunif_result = functions.at("aunif")({nominal, expression_value(0.1)});
+    const auto unif_result = functions.at("unif")({nominal, expression_value(0.1)});
+    // assert
+    ASSERT_TRUE(std::holds_alternative<std::shared_ptr<View<double>>>(agauss_result));
+    ASSERT_EQ(as_real_vector(agauss_result), (std::vector<double>{1.0, 2.0, 3.0}));
+    ASSERT_TRUE(std::holds_alternative<std::shared_ptr<View<double>>>(gauss_result));
+    ASSERT_EQ(as_real_vector(gauss_result), (std::vector<double>{1.0, 2.0, 3.0}));
+    ASSERT_TRUE(std::holds_alternative<std::shared_ptr<View<double>>>(aunif_result));
+    ASSERT_EQ(as_real_vector(aunif_result), (std::vector<double>{1.0, 2.0, 3.0}));
+    ASSERT_TRUE(std::holds_alternative<std::shared_ptr<View<double>>>(unif_result));
+    ASSERT_EQ(as_real_vector(unif_result), (std::vector<double>{1.0, 2.0, 3.0}));
+}
+
+TEST(XyceBuiltinsChecks, statistical_builtins_evaluate_through_parser) {
+    // arrange
+    const auto agauss_ast = parse_expression("AgAuSs(2.5, 0.1, 3)");
+    const auto gauss_ast = parse_expression("GAUSS(2.5, 0.1)");
+    const auto aunif_ast = parse_expression("AUNIF(2.5, 0.1)");
+    const auto unif_ast = parse_expression("UNIF(2.5, 0.1)");
+    const auto rand_ast = parse_expression("RAND()");
+    // act
+    const auto agauss_value = scalar<double>(evaluate_expression(*agauss_ast));
+    const auto gauss_value = scalar<double>(evaluate_expression(*gauss_ast));
+    const auto aunif_value = scalar<double>(evaluate_expression(*aunif_ast));
+    const auto unif_value = scalar<double>(evaluate_expression(*unif_ast));
+    const auto rand_value = scalar<double>(evaluate_expression(*rand_ast));
+    // assert
+    ASSERT_DOUBLE_EQ(agauss_value, 2.5);
+    ASSERT_DOUBLE_EQ(gauss_value, 2.5);
+    ASSERT_DOUBLE_EQ(aunif_value, 2.5);
+    ASSERT_DOUBLE_EQ(unif_value, 2.5);
+    ASSERT_DOUBLE_EQ(rand_value, 0.5);
+}
+
+TEST(XyceBuiltinsChecks, statistical_builtin_arity_errors_surface_through_parser) {
+    // arrange
+    const auto unif_ast = parse_expression("UNIF(1)");
+    const auto aunif_ast = parse_expression("AUNIF(1, 0.1, 3)");
+    const auto agauss_ast = parse_expression("AGAUSS(1)");
+    const auto gauss_ast = parse_expression("GAUSS(1, 0.1, 3, 4)");
+    // assert
+    ASSERT_THROW(evaluate_expression(*unif_ast), std::invalid_argument);
+    ASSERT_THROW(evaluate_expression(*aunif_ast), std::invalid_argument);
+    ASSERT_THROW(evaluate_expression(*agauss_ast), std::invalid_argument);
+    ASSERT_THROW(evaluate_expression(*gauss_ast), std::invalid_argument);
+}
+
+TEST(XyceBuiltinsChecks, statistical_builtin_arity_mismatches_throw) {
+    // arrange
+    const auto& functions = BUILTIN_FUNCTIONS;
+    // assert
+    ASSERT_THROW(functions.at("agauss")({expression_value(1.0)}), std::invalid_argument);
+    ASSERT_THROW(functions.at("agauss")({expression_value(1.0), expression_value(0.1), expression_value(3.0), expression_value(4.0)}), std::invalid_argument);
+    ASSERT_THROW(functions.at("gauss")({expression_value(1.0)}), std::invalid_argument);
+    ASSERT_THROW(functions.at("gauss")({expression_value(1.0), expression_value(0.1), expression_value(3.0), expression_value(4.0)}), std::invalid_argument);
+    ASSERT_THROW(functions.at("aunif")({expression_value(1.0)}), std::invalid_argument);
+    ASSERT_THROW(functions.at("aunif")({expression_value(1.0), expression_value(0.1), expression_value(3.0)}), std::invalid_argument);
+    ASSERT_THROW(functions.at("unif")({expression_value(1.0)}), std::invalid_argument);
+    ASSERT_THROW(functions.at("unif")({expression_value(1.0), expression_value(0.1), expression_value(3.0)}), std::invalid_argument);
+    ASSERT_THROW(functions.at("rand")({expression_value(1.0)}), std::invalid_argument);
+}
+
+TEST(XyceBuiltinsChecks, statistical_builtins_reject_complex_arguments) {
+    // arrange
+    const auto& functions = BUILTIN_FUNCTIONS;
+    const auto complex_scalar = expression_value(std::complex<double>(1.0, 0.5));
+    const auto complex_vector = expression_value(std::vector<std::complex<double>>{{1.0, 0.5}, {2.0, 0.25}});
+    // assert
+    ASSERT_THROW(functions.at("agauss")({complex_scalar, expression_value(0.1)}), std::invalid_argument);
+    ASSERT_THROW(functions.at("agauss")({complex_vector, expression_value(0.1)}), std::invalid_argument);
+    ASSERT_THROW(functions.at("agauss")({expression_value(1.0), expression_value(0.1), complex_scalar}), std::invalid_argument);
+    ASSERT_THROW(functions.at("gauss")({expression_value(1.0), complex_scalar}), std::invalid_argument);
+    ASSERT_THROW(functions.at("gauss")({expression_value(1.0), complex_vector}), std::invalid_argument);
+    ASSERT_THROW(functions.at("gauss")({expression_value(1.0), expression_value(0.1), complex_scalar}), std::invalid_argument);
+    ASSERT_THROW(functions.at("aunif")({complex_scalar, expression_value(0.1)}), std::invalid_argument);
+    ASSERT_THROW(functions.at("aunif")({expression_value(1.0), complex_vector}), std::invalid_argument);
+    ASSERT_THROW(functions.at("unif")({expression_value(1.0), complex_scalar}), std::invalid_argument);
+    ASSERT_THROW(functions.at("unif")({complex_vector, expression_value(0.1)}), std::invalid_argument);
+}
+
 TEST(XyceBuiltinsChecks, builtin_arity_mismatches_throw) {
     // arrange
     const auto& functions = BUILTIN_FUNCTIONS;
@@ -372,7 +480,7 @@ TEST(XyceBuiltinsChecks, all_builtins_reject_empty_argument_lists) {
     const auto& functions = BUILTIN_FUNCTIONS;
     // assert
     for (const auto& [name, function] : functions) {
-        if (name == "ddt" || name == "sdt")
+        if (name == "ddt" || name == "sdt" || name == "rand")
             continue;
         EXPECT_THROW(function({}), std::invalid_argument) << "Function '" << name << "' should reject empty arguments";
     }

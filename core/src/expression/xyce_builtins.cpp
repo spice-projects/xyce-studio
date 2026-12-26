@@ -30,6 +30,13 @@ namespace
         }
     }
 
+    // reject any complex argument passed to a real-valued operator
+    void require_real_arguments(const std::string& name, const std::vector<XyceValue>& args) {
+        // check every argument before the caller reads a value from it
+        for (const auto& arg : args)
+            require_real_argument(name, arg);
+    }
+
     // collapse a complex scalar to a real when possible
     XyceValue make_scalar(const std::complex<double>& value) {
         // convert to real if imaginary part is very small
@@ -667,6 +674,56 @@ namespace
 
     // integral builtin placeholder
     XyceValue builtin_sdt(const std::vector<XyceValue>&) { throw std::logic_error("SDT() requires time-domain simulation context and cannot be evaluated in post-processing"); }
+
+    // absolute Gaussian distribution builtin
+    XyceValue builtin_agauss(const std::vector<XyceValue>& args) {
+        // accept the nominal value, absolute variation, and optional sigma count
+        if (args.size() != 2 && args.size() != 3)
+            throw std::invalid_argument("Function 'agauss' expects 2 or 3 arguments, got " + std::to_string(args.size()));
+        // reject complex values before reading the nominal argument
+        require_real_arguments("agauss", args);
+        // return the mean in a static evaluation context
+        return args[0];
+    }
+
+    // relative Gaussian distribution builtin
+    XyceValue builtin_gauss(const std::vector<XyceValue>& args) {
+        // accept the nominal value, relative variation, and optional sigma count
+        if (args.size() != 2 && args.size() != 3)
+            throw std::invalid_argument("Function 'gauss' expects 2 or 3 arguments, got " + std::to_string(args.size()));
+        // reject complex values before reading the nominal argument
+        require_real_arguments("gauss", args);
+        // return the mean in a static evaluation context
+        return args[0];
+    }
+
+    // absolute uniform distribution builtin
+    XyceValue builtin_aunif(const std::vector<XyceValue>& args) {
+        // accept the nominal value and absolute variation
+        expect_arity("aunif", args, 2);
+        // reject complex values before reading the nominal argument
+        require_real_arguments("aunif", args);
+        // return the mean in a static evaluation context
+        return args[0];
+    }
+
+    // relative uniform distribution builtin
+    XyceValue builtin_unif(const std::vector<XyceValue>& args) {
+        // accept the nominal value and relative variation
+        expect_arity("unif", args, 2);
+        // reject complex values before reading the nominal argument
+        require_real_arguments("unif", args);
+        // return the mean in a static evaluation context
+        return args[0];
+    }
+
+    // uniform random number builtin
+    XyceValue builtin_rand(const std::vector<XyceValue>& args) {
+        // take no arguments
+        expect_arity("rand", args, 0);
+        // return the mean of the [0, 1) distribution in a static evaluation context
+        return 0.5;
+    }
 } // namespace
 
 const std::unordered_map<std::string, double> NUMBER_SUFFIXES{
@@ -678,5 +735,5 @@ const std::unordered_map<std::string, XyceValue> BUILTIN_CONSTANTS{
 };
 
 const std::unordered_map<std::string, BuiltinCallable> BUILTIN_FUNCTIONS{
-    {"abs", builtin_abs}, {"acos", builtin_acos}, {"acosh", builtin_acosh}, {"arctan", builtin_arctan}, {"asin", builtin_asin}, {"asinh", builtin_asinh}, {"atan", builtin_atan}, {"atanh", builtin_atanh}, {"atan2", builtin_atan2}, {"ceil", builtin_ceil}, {"conj", builtin_conj}, {"cos", builtin_cos}, {"cosh", builtin_cosh}, {"db", builtin_db}, {"ddt", builtin_ddt}, {"exp", builtin_exp}, {"floor", builtin_floor}, {"fmod", builtin_fmod}, {"if", builtin_if}, {"img", builtin_imag}, {"imag", builtin_imag}, {"int", builtin_int}, {"limit", builtin_limit}, {"ln", builtin_ln}, {"log", builtin_log}, {"log10", builtin_log10}, {"m", builtin_abs}, {"mag", builtin_abs}, {"max", builtin_max}, {"min", builtin_min}, {"nint", builtin_nint}, {"ph", builtin_angle}, {"phase", builtin_angle}, {"pow", builtin_pow}, {"pwr", builtin_pwr}, {"pwrs", builtin_pwrs}, {"r", builtin_real}, {"re", builtin_real}, {"real", builtin_real}, {"round", builtin_round}, {"sdt", builtin_sdt}, {"sgn", builtin_sgn}, {"sign", builtin_sign}, {"sin", builtin_sin}, {"sinh", builtin_sinh}, {"sqr", builtin_sqr}, {"sqrt", builtin_sqrt}, {"stp", builtin_stp}, {"tan", builtin_tan}, {"tanh", builtin_tanh}, {"uramp", builtin_uramp},
+    {"abs", builtin_abs}, {"acos", builtin_acos}, {"acosh", builtin_acosh}, {"agauss", builtin_agauss}, {"arctan", builtin_arctan}, {"asin", builtin_asin}, {"asinh", builtin_asinh}, {"atan", builtin_atan}, {"atanh", builtin_atanh}, {"atan2", builtin_atan2}, {"aunif", builtin_aunif}, {"ceil", builtin_ceil}, {"conj", builtin_conj}, {"cos", builtin_cos}, {"cosh", builtin_cosh}, {"db", builtin_db}, {"ddt", builtin_ddt}, {"exp", builtin_exp}, {"floor", builtin_floor}, {"fmod", builtin_fmod}, {"gauss", builtin_gauss}, {"if", builtin_if}, {"img", builtin_imag}, {"imag", builtin_imag}, {"int", builtin_int}, {"limit", builtin_limit}, {"ln", builtin_ln}, {"log", builtin_log}, {"log10", builtin_log10}, {"m", builtin_abs}, {"mag", builtin_abs}, {"max", builtin_max}, {"min", builtin_min}, {"nint", builtin_nint}, {"ph", builtin_angle}, {"phase", builtin_angle}, {"pow", builtin_pow}, {"pwr", builtin_pwr}, {"pwrs", builtin_pwrs}, {"rand", builtin_rand}, {"r", builtin_real}, {"re", builtin_real}, {"real", builtin_real}, {"round", builtin_round}, {"sdt", builtin_sdt}, {"sgn", builtin_sgn}, {"sign", builtin_sign}, {"sin", builtin_sin}, {"sinh", builtin_sinh}, {"sqr", builtin_sqr}, {"sqrt", builtin_sqrt}, {"stp", builtin_stp}, {"tan", builtin_tan}, {"tanh", builtin_tanh}, {"unif", builtin_unif}, {"uramp", builtin_uramp},
 };

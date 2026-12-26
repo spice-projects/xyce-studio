@@ -88,8 +88,7 @@ namespace
     std::string function_unit(const std::string& name, const std::string& arg_unit) {
         // handle special cases for certain functions
         const auto key = to_lower(name);
-        // db composes the decibel prefix with the argument unit; dimensionless
-        // arguments (ratios like gain or loss) keep plain dB
+        // db composes the decibel prefix with the argument unit; dimensionless arguments keep plain dB
         if (key == "db")
             return arg_unit.empty() ? "dB" : "dB" + arg_unit;
         // angle aliases return degrees
@@ -108,8 +107,8 @@ namespace
     std::string function_unit_multi(const std::string& name, const std::string& first_arg_unit) {
         // lowercase
         const auto key = to_lower(name);
-        // min, max, limit preserve the first argument unit
-        if (key == "min" || key == "max" || key == "limit")
+        // min, max, limit and distribution operators preserve the first argument unit
+        if (key == "min" || key == "max" || key == "limit" || key == "agauss" || key == "gauss" || key == "aunif" || key == "unif")
             return first_arg_unit;
         // all other multi-argument functions are dimensionless
         return "";
