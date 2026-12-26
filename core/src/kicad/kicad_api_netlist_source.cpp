@@ -4,11 +4,13 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -21,6 +23,7 @@
 #include "common/types/jobs.pb.h"
 #include "kicad_api_netlist_source.h"
 #include "kicad_session.h"
+#include "schematic_context.h"
 
 namespace
 {
@@ -95,6 +98,10 @@ std::tuple<bool, std::string> KiCadApiNetlistSource::load_netlist() {
     try {
         // refresh the live document, sheet, variant, and modified state before exporting
         m_session.refresh_context();
+        // reuse the exported netlist when the live schematic state is unchanged
+        const SchematicContext& context = m_session.context();
+        if (can_reuse_cached_netlist(context))
+            return {false, m_cached_netlist};
         // create the temporary output path the job writes into
         const std::filesystem::path temp_path = create_temp_netlist_path();
         // remove the temporary path and any reported alternate output when leaving scope
@@ -117,8 +124,7 @@ std::tuple<bool, std::string> KiCadApiNetlistSource::load_netlist() {
         // resolve the output path the job reported, falling back to the supplied path
         const std::filesystem::path output_path = response.output_path_size() > 0 ? std::filesystem::path(response.output_path(0)) : temp_path;
         guard.output_path = output_path;
-        // read the live context for the job status log
-        const SchematicContext& context = m_session.context();
+        // read the job status for the status log
         const auto status = response.status();
         const char* status_name = job_status_name(status);
         // report a failed job with its status and message before throwing
@@ -151,6 +157,17 @@ std::tuple<bool, std::string> KiCadApiNetlistSource::load_netlist() {
         netlist.assign((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         // close the file before the guard removes it
         file.close();
+        // remember the export and the live state it was captured from
+        m_cached_netlist = netlist;
+        try {
+            // store the cache keys and watched file state
+            store_cache(context);
+        }
+        catch (const std::exception& error) {
+            // a failed cache update keeps the export result without serving stale content next time
+            m_cache.reset();
+            spdlog::debug("KiCad netlist cache could not be updated: {}", error.what());
+        }
         // indicate a fresh export was performed
         return {true, std::move(netlist)};
     }
@@ -170,3 +187,91 @@ std::tuple<bool, std::string> KiCadApiNetlistSource::load_netlist() {
 void KiCadApiNetlistSource::save_netlist(const std::string&) {}
 
 bool KiCadApiNetlistSource::using_cli_fallback() const { return m_cli_fallback != nullptr; }
+
+bool KiCadApiNetlistSource::can_reuse_cached_netlist(const SchematicContext& context) {
+    // a missing cache has nothing to reuse
+    if (!m_cache.has_value())
+        return false;
+    const CachedExport& cache = *m_cache;
+    // a different project or variant needs a fresh export
+    if (cache.project_name != context.project_name || cache.project_path != context.project_path || cache.variant != context.variant)
+        return false;
+    // a modified-state transition can mean a save, revert, or new unsaved edit
+    if (cache.modified != context.modified)
+        return false;
+    // the project file affects sheet membership and text variables in both cache modes
+    if (!cache.project_file.has_value())
+        return false;
+    std::error_code project_error;
+    const auto project_time = std::filesystem::last_write_time(cache.project_file->path, project_error);
+    if (project_error || project_time != cache.project_file->modified_time)
+        return false;
+    try {
+        if (context.modified) {
+            // an empty unsaved fingerprint cannot prove the cache current
+            if (cache.dirty_fingerprints.empty())
+                return false;
+            // compare the unsaved sheet fingerprints against the exported state
+            const auto current = m_session.modified_sheet_fingerprints();
+            return current == cache.dirty_fingerprints;
+        }
+        // a saved-state cache without watched files cannot detect edits
+        if (cache.files.empty())
+            return false;
+        // saved state revalidates every watched schematic file by modification time
+        for (const CachedFileState& file : cache.files) {
+            std::error_code error;
+            const auto modified_time = std::filesystem::last_write_time(file.path, error);
+            if (error || modified_time != file.modified_time)
+                return false;
+        }
+        return true;
+    }
+    catch (const std::exception& error) {
+        // a failed cache check falls back to exporting fresh content
+        spdlog::debug("KiCad netlist cache check failed: {}", error.what());
+        return false;
+    }
+}
+
+void KiCadApiNetlistSource::store_cache(const SchematicContext& context) {
+    CachedExport cache;
+    cache.project_name = context.project_name;
+    cache.project_path = context.project_path;
+    cache.variant = context.variant;
+    cache.modified = context.modified;
+    // watch the project file for saved sheet membership or text variable changes
+    const std::filesystem::path project_file_path = m_session.project_file();
+    CachedFileState project_state;
+    project_state.path = project_file_path;
+    std::error_code project_error;
+    project_state.modified_time = std::filesystem::last_write_time(project_file_path, project_error);
+    if (project_error)
+        throw std::runtime_error("KiCad project file cannot be watched: " + project_file_path.string());
+    cache.project_file = std::move(project_state);
+    if (context.modified) {
+        // fingerprint only the dirty sheets so unchanged unsaved work reuses the export
+        cache.dirty_fingerprints = m_session.modified_sheet_fingerprints();
+        // an empty dirty set cannot prove a modified hierarchy current
+        if (cache.dirty_fingerprints.empty())
+            throw std::runtime_error("KiCad modified hierarchy produced no dirty sheet fingerprints");
+    }
+    else {
+        // resolve every watched schematic file before installing a saved-state cache
+        const std::vector<std::filesystem::path> files = m_session.schematic_files();
+        for (const std::filesystem::path& path : files) {
+            CachedFileState file;
+            file.path = path;
+            std::error_code error;
+            file.modified_time = std::filesystem::last_write_time(path, error);
+            // a missing or unreadable schematic file disables saved-state caching
+            if (error)
+                throw std::runtime_error("KiCad schematic file cannot be watched: " + path.string());
+            cache.files.push_back(std::move(file));
+        }
+        // an empty file set cannot detect saved edits
+        if (cache.files.empty())
+            throw std::runtime_error("KiCad schematic hierarchy reported no watched files");
+    }
+    m_cache = std::move(cache);
+}

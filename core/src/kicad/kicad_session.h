@@ -1,15 +1,20 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "common/types/base_types.pb.h"
 #include "common/types/jobs.pb.h"
 #include "kicad_connection.h"
 #include "netlist/netlist_source.h"
 #include "schematic_context.h"
+
+class KiCadApiNetlistSource;
 
 // bundles the KiCad API connection and the netlist source for plugin mode
 class KiCadSession
@@ -43,6 +48,17 @@ public:
     [[nodiscard]] std::unique_ptr<NetlistSource> make_cli_fallback_source();
 
 private:
+    friend class KiCadApiNetlistSource;
+
+    // watch the schematic files of the active project for saved edits
+    [[nodiscard]] std::vector<std::filesystem::path> schematic_files();
+
+    // path to the active project file whose sheet membership and text variables affect export
+    [[nodiscard]] std::filesystem::path project_file();
+
+    // fingerprint the modified schematic sheets to detect unsaved edits
+    [[nodiscard]] std::vector<std::pair<std::string, std::uint64_t>> modified_sheet_fingerprints();
+
     // the source selected for the connected KiCad version
     enum class SourceMode
     {

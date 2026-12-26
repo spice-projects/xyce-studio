@@ -1,10 +1,14 @@
 #include "kicad_session.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <utility>
+#include <vector>
 
 #include <spdlog/spdlog.h>
 
@@ -14,6 +18,7 @@
 #include "core/util.h"
 #include "kicad_api_netlist_source.h"
 #include "kicad_cli_netlist_source.h"
+#include "schematic/schematic_commands.pb.h"
 #include "schematic/schematic_jobs.pb.h"
 
 namespace
@@ -59,9 +64,11 @@ namespace
         // an absent variant names the default variant
         if (variant_response.has_name())
             context.variant = variant_response.name();
-        // query whether the live document carries unsaved changes
+        // query whether the live hierarchy carries unsaved changes
+        kiapi::common::types::DocumentSpecifier modified_document = context.document;
+        modified_document.clear_sheet_path();
         kiapi::common::commands::GetDocumentModifiedState modified_command;
-        *modified_command.mutable_document() = context.document;
+        *modified_command.mutable_document() = modified_document;
         const auto modified_response = connection.request<kiapi::common::commands::GetDocumentModifiedStateResponse>(modified_command);
         // record the modified state the API reports
         context.modified = modified_response.state() == kiapi::common::commands::DMS_MODIFIED;
@@ -71,6 +78,75 @@ namespace
 
     // log the connected KiCad version and live document context
     void log_context(const kiapi::common::types::KiCadVersion& version, const SchematicContext& context) { spdlog::info("Connected to KiCad {}: document={}, project={}, sheet={}, variant={}, modified={}", version_text(version), context.document_title(), context.project_path, context.sheet_display(), context.variant_display(), context.modified ? "yes" : "no"); }
+
+    // one schematic sheet in the active hierarchy
+    struct SchematicSheet
+    {
+        kiapi::common::types::SheetPath path;
+        std::filesystem::path file;
+        bool resolved = false;
+    };
+
+    // collect one sheet instance and resolve nested filenames against their parent sheet directory
+    void collect_sheet_instances(const kiapi::schematic::types::SheetInstance& sheet, const std::filesystem::path& parent_dir, const bool parent_resolved, std::vector<SchematicSheet>& sheets) {
+        std::filesystem::path file;
+        bool resolved = parent_resolved;
+        const std::string& filename = sheet.filename();
+        if (resolved && !filename.empty() && filename.find('$') == std::string::npos) {
+            const std::filesystem::path raw(filename);
+            file = raw.is_absolute() ? raw : parent_dir / raw;
+            file = file.lexically_normal();
+        }
+        else {
+            // an unresolved filename disables saved-state caching for the hierarchy
+            resolved = false;
+        }
+        sheets.push_back({sheet.path(), file, resolved});
+        const std::filesystem::path child_dir = resolved ? file.parent_path() : std::filesystem::path();
+        for (const auto& child : sheet.children())
+            collect_sheet_instances(child, child_dir, resolved, sheets);
+    }
+
+    // read the active schematic hierarchy from the API
+    std::vector<SchematicSheet> fetch_sheets(KiCadConnection& connection, const kiapi::common::types::DocumentSpecifier& document, const std::filesystem::path& project_dir) {
+        kiapi::schematic::commands::GetSchematicHierarchy command;
+        *command.mutable_document() = document;
+        const auto response = connection.request<kiapi::schematic::commands::SchematicHierarchyResponse>(command);
+        // fail closed when KiCad reports no hierarchy sheets
+        if (response.top_level_sheets().empty())
+            throw std::runtime_error("KiCad did not report a schematic hierarchy");
+        // collect every top-level sheet and its children
+        std::vector<SchematicSheet> sheets;
+        for (const auto& sheet : response.top_level_sheets())
+            collect_sheet_instances(sheet, project_dir, true, sheets);
+        // exit
+        return sheets;
+    }
+
+    // stable key for one sheet path
+    std::string sheet_key(const kiapi::common::types::SheetPath& path) {
+        if (!path.path_human_readable().empty())
+            return path.path_human_readable();
+        // compose the KIID path when the human-readable form is absent
+        std::string key;
+        for (const auto& id : path.path()) {
+            key += id.value();
+            key += '/';
+        }
+        // exit
+        return key;
+    }
+
+    // deterministic 64-bit content fingerprint from FNV-1a
+    std::uint64_t hash_text(const std::string& text) {
+        std::uint64_t hash = 14695981039346656037ULL;
+        for (const char c : text) {
+            hash ^= static_cast<unsigned char>(c);
+            hash *= 1099511628211ULL;
+        }
+        // exit
+        return hash;
+    }
 } // namespace
 
 std::optional<KiCadSession> KiCadSession::from_environment() {
@@ -199,4 +275,61 @@ std::unique_ptr<NetlistSource> KiCadSession::make_cli_fallback_source() {
     const std::string kicad_cli_path = m_connection->get_kicad_binary_path("kicad-cli");
     // build the CLI source for the active project
     return std::make_unique<KicadCliNetlistSource>(m_context.project_path, kicad_cli_path);
+}
+
+std::vector<std::filesystem::path> KiCadSession::schematic_files() {
+    const std::filesystem::path project_dir(m_context.project_path);
+    if (project_dir.empty())
+        throw std::runtime_error("KiCad API document has no project directory for schematic file tracking");
+    // resolve every sheet file from the live hierarchy
+    std::vector<std::filesystem::path> files;
+    for (const SchematicSheet& sheet : fetch_sheets(*m_connection, m_context.document, project_dir)) {
+        // a sheet without a resolved file cannot participate in saved-state caching
+        if (!sheet.resolved || sheet.file.empty())
+            throw std::runtime_error("KiCad schematic hierarchy has an unresolved sheet filename");
+        files.push_back(sheet.file);
+    }
+    // sort and deduplicate the watched files
+    std::sort(files.begin(), files.end());
+    files.erase(std::unique(files.begin(), files.end()), files.end());
+    if (files.empty())
+        throw std::runtime_error("KiCad schematic hierarchy reported no watched files");
+    // exit
+    return files;
+}
+
+std::filesystem::path KiCadSession::project_file() {
+    // the project file path requires both the project directory and name
+    if (m_context.project_path.empty())
+        throw std::runtime_error("KiCad API document has no project directory for project file tracking");
+    if (m_context.project_name.empty())
+        throw std::runtime_error("KiCad API document has no project name for project file tracking");
+    // append the KiCad project extension when the API name omits it
+    std::string filename = m_context.project_name;
+    if (!filename.ends_with(".kicad_pro"))
+        filename += ".kicad_pro";
+    // exit
+    return (std::filesystem::path(m_context.project_path) / filename).lexically_normal();
+}
+
+std::vector<std::pair<std::string, std::uint64_t>> KiCadSession::modified_sheet_fingerprints() {
+    std::vector<std::pair<std::string, std::uint64_t>> fingerprints;
+    // query each sheet in the live hierarchy
+    for (const SchematicSheet& sheet : fetch_sheets(*m_connection, m_context.document, std::filesystem::path(m_context.project_path))) {
+        kiapi::common::types::DocumentSpecifier sheet_document = m_context.document;
+        *sheet_document.mutable_sheet_path() = sheet.path;
+        // skip sheets that carry no unsaved changes
+        kiapi::common::commands::GetDocumentModifiedState modified_command;
+        *modified_command.mutable_document() = sheet_document;
+        const auto modified_response = m_connection->request<kiapi::common::commands::GetDocumentModifiedStateResponse>(modified_command);
+        if (modified_response.state() != kiapi::common::commands::DMS_MODIFIED)
+            continue;
+        // fingerprint the modified sheet contents serialized by KiCad
+        kiapi::common::commands::SaveDocumentToString save_command;
+        *save_command.mutable_document() = sheet_document;
+        const auto saved_response = m_connection->request<kiapi::common::commands::SavedDocumentResponse>(save_command);
+        fingerprints.emplace_back(sheet_key(sheet.path), hash_text(saved_response.contents()));
+    }
+    // exit
+    return fingerprints;
 }

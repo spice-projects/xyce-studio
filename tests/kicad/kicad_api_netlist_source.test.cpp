@@ -1,3 +1,4 @@
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -28,6 +29,7 @@
 #include "common/types/jobs.pb.h"
 #include "kicad/kicad_connection.h"
 #include "kicad/kicad_session.h"
+#include "schematic/schematic_commands.pb.h"
 #include "schematic/schematic_jobs.pb.h"
 
 TEST(KiCadApiConnectionChecks, preserves_the_api_status_code_on_failure) {
@@ -101,6 +103,10 @@ TEST(KiCadApiNetlistSourceChecks, kicad_11_exports_live_netlist_without_spawning
     std::error_code cleanup_error;
     std::filesystem::remove_all(project_dir, cleanup_error);
     std::filesystem::create_directories(project_dir, cleanup_error);
+    {
+        std::ofstream project_file(project_dir / "board.kicad_pro", std::ios::out | std::ios::trunc);
+        project_file << "{}";
+    }
     const std::string url = "ipc:///tmp/xyce_studio_kicad_api_live.sock";
     bool server_error = false;
     int requests = 0;
@@ -131,7 +137,7 @@ TEST(KiCadApiNetlistSourceChecks, kicad_11_exports_live_netlist_without_spawning
         }
         nng_socket_set_ms(socket, NNG_OPT_RECVTIMEO, 2000);
         ready.set_value();
-        while (requests < 8) {
+        while (requests < 11) {
             void* data = nullptr;
             size_t size = 0;
             if (nng_recv(socket, &data, &size, NNG_FLAG_ALLOC) != 0) {
@@ -187,16 +193,37 @@ TEST(KiCadApiNetlistSourceChecks, kicad_11_exports_live_netlist_without_spawning
             }
             else if (request.message().Is<kiapi::common::commands::GetDocumentModifiedState>()) {
                 kiapi::common::commands::GetDocumentModifiedState command;
-                if (!request.message().UnpackTo(&command))
+                if (!request.message().UnpackTo(&command)) {
                     server_error = true;
-                else if (command.document().project().name() == "board" && command.document().project().path() == project_dir.string() && command.document().has_sheet_path() && command.document().sheet_path().path_human_readable() == "/child")
-                    modified_document_matched = true;
-                else
+                }
+                else if (!command.document().has_sheet_path()) {
+                    // the context query checks the whole hierarchy without a sheet path
+                    if (command.document().project().name() == "board" && command.document().project().path() == project_dir.string())
+                        modified_document_matched = true;
+                    else
+                        server_error = true;
+                }
+                else if (command.document().project().name() != "board" || command.document().project().path() != project_dir.string()) {
                     server_error = true;
+                }
                 kiapi::common::commands::GetDocumentModifiedStateResponse modified_response;
                 modified_response.set_state(kiapi::common::commands::DMS_MODIFIED);
                 response.mutable_status()->set_status(kiapi::common::AS_OK);
                 response.mutable_message()->PackFrom(modified_response);
+            }
+            else if (request.message().Is<kiapi::schematic::commands::GetSchematicHierarchy>()) {
+                kiapi::schematic::commands::SchematicHierarchyResponse hierarchy_response;
+                auto* sheet = hierarchy_response.add_top_level_sheets();
+                sheet->mutable_path()->set_path_human_readable("/");
+                sheet->set_filename("board.kicad_sch");
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(hierarchy_response);
+            }
+            else if (request.message().Is<kiapi::common::commands::SaveDocumentToString>()) {
+                kiapi::common::commands::SavedDocumentResponse saved_response;
+                saved_response.set_contents("board-v1");
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(saved_response);
             }
             else if (request.message().Is<kiapi::common::commands::GetKiCadBinaryPath>()) {
                 requested_binary = true;
@@ -256,7 +283,7 @@ TEST(KiCadApiNetlistSourceChecks, kicad_11_exports_live_netlist_without_spawning
     server.join();
     // assert
     ASSERT_FALSE(server_error);
-    EXPECT_EQ(requests, 8);
+    EXPECT_EQ(requests, 11);
     EXPECT_EQ(exports, 1);
     EXPECT_EQ(exported_format, kiapi::schematic::jobs::SNF_SPICE);
     EXPECT_EQ(exported_variant, "fast");
@@ -276,16 +303,22 @@ TEST(KiCadApiNetlistSourceChecks, kicad_11_exports_live_netlist_without_spawning
     std::filesystem::remove_all(project_dir, cleanup_error);
 }
 
-TEST(KiCadApiNetlistSourceChecks, consecutive_loads_refresh_live_edits_without_schematic_files) {
-    // arrange: a fake server whose live netlist changes between loads while no schematic exists on disk
+TEST(KiCadApiNetlistSourceChecks, consecutive_loads_reuse_unchanged_live_edits_and_export_changed_ones) {
+    // arrange: a fake server whose unsaved live content changes only between the second and third load
     const std::filesystem::path project_dir = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "kicad-api-unsaved";
     std::error_code cleanup_error;
     std::filesystem::remove_all(project_dir, cleanup_error);
     std::filesystem::create_directories(project_dir, cleanup_error);
+    {
+        std::ofstream project_file(project_dir / "board.kicad_pro", std::ios::out | std::ios::trunc);
+        project_file << "{}";
+    }
     const std::string url = "ipc:///tmp/xyce_studio_kicad_api_unsaved.sock";
     bool server_error = false;
     int requests = 0;
     int exports = 0;
+    int save_calls = 0;
+    bool child_sheet_requests_matched = true;
     std::promise<void> ready;
     std::jthread server([&] {
         nng_socket socket;
@@ -302,7 +335,7 @@ TEST(KiCadApiNetlistSourceChecks, consecutive_loads_refresh_live_edits_without_s
         }
         nng_socket_set_ms(socket, NNG_OPT_RECVTIMEO, 2000);
         ready.set_value();
-        while (requests < 12) {
+        while (requests < 31) {
             void* data = nullptr;
             size_t size = 0;
             if (nng_recv(socket, &data, &size, NNG_FLAG_ALLOC) != 0) {
@@ -341,10 +374,50 @@ TEST(KiCadApiNetlistSourceChecks, consecutive_loads_refresh_live_edits_without_s
                 response.mutable_message()->PackFrom(variant_response);
             }
             else if (request.message().Is<kiapi::common::commands::GetDocumentModifiedState>()) {
+                kiapi::common::commands::GetDocumentModifiedState command;
+                if (!request.message().UnpackTo(&command)) {
+                    child_sheet_requests_matched = false;
+                }
                 kiapi::common::commands::GetDocumentModifiedStateResponse modified_response;
-                modified_response.set_state(kiapi::common::commands::DMS_MODIFIED);
+                if (command.document().has_sheet_path()) {
+                    if (command.document().sheet_path().path_human_readable() == "/")
+                        modified_response.set_state(kiapi::common::commands::DMS_UNMODIFIED);
+                    else if (command.document().sheet_path().path_human_readable() == "/child")
+                        modified_response.set_state(kiapi::common::commands::DMS_MODIFIED);
+                    else {
+                        child_sheet_requests_matched = false;
+                        modified_response.set_state(kiapi::common::commands::DMS_UNKNOWN);
+                    }
+                }
+                else {
+                    modified_response.set_state(kiapi::common::commands::DMS_MODIFIED);
+                }
                 response.mutable_status()->set_status(kiapi::common::AS_OK);
                 response.mutable_message()->PackFrom(modified_response);
+            }
+            else if (request.message().Is<kiapi::schematic::commands::GetSchematicHierarchy>()) {
+                kiapi::schematic::commands::SchematicHierarchyResponse hierarchy_response;
+                auto* root_sheet = hierarchy_response.add_top_level_sheets();
+                root_sheet->mutable_path()->set_path_human_readable("/");
+                root_sheet->set_filename("board.kicad_sch");
+                auto* child_sheet = root_sheet->add_children();
+                child_sheet->mutable_path()->set_path_human_readable("/child");
+                child_sheet->set_filename("child.kicad_sch");
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(hierarchy_response);
+            }
+            else if (request.message().Is<kiapi::common::commands::SaveDocumentToString>()) {
+                kiapi::common::commands::SaveDocumentToString command;
+                if (!request.message().UnpackTo(&command) || !command.document().has_sheet_path() || command.document().sheet_path().path_human_readable() != "/child")
+                    child_sheet_requests_matched = false;
+                save_calls++;
+                kiapi::common::commands::SavedDocumentResponse saved_response;
+                if (save_calls <= 2)
+                    saved_response.set_contents("child-v1");
+                else
+                    saved_response.set_contents("child-v2");
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(saved_response);
             }
             else if (request.message().Is<kiapi::schematic::jobs::RunSchematicJobExportNetlist>()) {
                 kiapi::schematic::jobs::RunSchematicJobExportNetlist command;
@@ -386,25 +459,33 @@ TEST(KiCadApiNetlistSourceChecks, consecutive_loads_refresh_live_edits_without_s
     ASSERT_NE(source, nullptr);
     const auto [first_reloaded, first_content] = source->load_netlist();
     const auto [second_reloaded, second_content] = source->load_netlist();
+    const auto [third_reloaded, third_content] = source->load_netlist();
     server.join();
-    // assert
+    // assert: the unchanged unsaved draft reuses the cache and the edited draft re-exports
     ASSERT_FALSE(server_error);
-    EXPECT_EQ(requests, 12);
+    EXPECT_EQ(requests, 31);
     EXPECT_EQ(exports, 2);
+    EXPECT_EQ(save_calls, 4);
+    EXPECT_TRUE(child_sheet_requests_matched);
     EXPECT_FALSE(std::filesystem::exists(project_dir / "board.kicad_sch"));
     EXPECT_TRUE(first_reloaded);
-    EXPECT_TRUE(second_reloaded);
+    EXPECT_FALSE(second_reloaded);
+    EXPECT_TRUE(third_reloaded);
     EXPECT_EQ(first_content, "R1 1 0 1k\n.END\n");
-    EXPECT_EQ(second_content, "R1 1 0 2k\n.END\n");
+    EXPECT_EQ(second_content, "R1 1 0 1k\n.END\n");
+    EXPECT_EQ(third_content, "R1 1 0 2k\n.END\n");
     std::filesystem::remove_all(project_dir, cleanup_error);
 }
-
 TEST(KiCadApiNetlistSourceChecks, current_variant_is_queried_before_each_export) {
     // arrange: a fake server whose active variant changes between exports
     const std::filesystem::path project_dir = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "kicad-api-variant";
     std::error_code cleanup_error;
     std::filesystem::remove_all(project_dir, cleanup_error);
     std::filesystem::create_directories(project_dir, cleanup_error);
+    {
+        std::ofstream project_file(project_dir / "board.kicad_pro", std::ios::out | std::ios::trunc);
+        project_file << "{}";
+    }
     const std::string url = "ipc:///tmp/xyce_studio_kicad_api_variant.sock";
     bool server_error = false;
     int requests = 0;
@@ -426,7 +507,7 @@ TEST(KiCadApiNetlistSourceChecks, current_variant_is_queried_before_each_export)
         }
         nng_socket_set_ms(socket, NNG_OPT_RECVTIMEO, 2000);
         ready.set_value();
-        while (requests < 12) {
+        while (requests < 14) {
             void* data = nullptr;
             size_t size = 0;
             if (nng_recv(socket, &data, &size, NNG_FLAG_ALLOC) != 0) {
@@ -471,6 +552,14 @@ TEST(KiCadApiNetlistSourceChecks, current_variant_is_queried_before_each_export)
                 modified_response.set_state(kiapi::common::commands::DMS_UNMODIFIED);
                 response.mutable_status()->set_status(kiapi::common::AS_OK);
                 response.mutable_message()->PackFrom(modified_response);
+            }
+            else if (request.message().Is<kiapi::schematic::commands::GetSchematicHierarchy>()) {
+                kiapi::schematic::commands::SchematicHierarchyResponse hierarchy_response;
+                auto* sheet = hierarchy_response.add_top_level_sheets();
+                sheet->mutable_path()->set_path_human_readable("/");
+                sheet->set_filename("board.kicad_sch");
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(hierarchy_response);
             }
             else if (request.message().Is<kiapi::schematic::jobs::RunSchematicJobExportNetlist>()) {
                 kiapi::schematic::jobs::RunSchematicJobExportNetlist command;
@@ -1126,6 +1215,10 @@ TEST(KiCadApiNetlistSourceChecks, logs_version_document_sheet_variant_and_job_st
     std::error_code cleanup_error;
     std::filesystem::remove_all(project_dir, cleanup_error);
     std::filesystem::create_directories(project_dir, cleanup_error);
+    {
+        std::ofstream project_file(project_dir / "board.kicad_pro", std::ios::out | std::ios::trunc);
+        project_file << "{}";
+    }
     const std::string url = "ipc:///tmp/xyce_studio_kicad_api_logs.sock";
     bool server_error = false;
     int requests = 0;
@@ -1145,7 +1238,7 @@ TEST(KiCadApiNetlistSourceChecks, logs_version_document_sheet_variant_and_job_st
         }
         nng_socket_set_ms(socket, NNG_OPT_RECVTIMEO, 2000);
         ready.set_value();
-        while (requests < 8) {
+        while (requests < 11) {
             void* data = nullptr;
             size_t size = 0;
             if (nng_recv(socket, &data, &size, NNG_FLAG_ALLOC) != 0) {
@@ -1190,6 +1283,20 @@ TEST(KiCadApiNetlistSourceChecks, logs_version_document_sheet_variant_and_job_st
                 modified_response.set_state(kiapi::common::commands::DMS_MODIFIED);
                 response.mutable_status()->set_status(kiapi::common::AS_OK);
                 response.mutable_message()->PackFrom(modified_response);
+            }
+            else if (request.message().Is<kiapi::schematic::commands::GetSchematicHierarchy>()) {
+                kiapi::schematic::commands::SchematicHierarchyResponse hierarchy_response;
+                auto* sheet = hierarchy_response.add_top_level_sheets();
+                sheet->mutable_path()->set_path_human_readable("/");
+                sheet->set_filename("board.kicad_sch");
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(hierarchy_response);
+            }
+            else if (request.message().Is<kiapi::common::commands::SaveDocumentToString>()) {
+                kiapi::common::commands::SavedDocumentResponse saved_response;
+                saved_response.set_contents("board-logged-v1");
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(saved_response);
             }
             else if (request.message().Is<kiapi::schematic::jobs::RunSchematicJobExportNetlist>()) {
                 kiapi::schematic::jobs::RunSchematicJobExportNetlist command;
@@ -1644,5 +1751,597 @@ TEST(KiCadSessionChecks, kicad_10_project_without_schematic_returns_no_session) 
 #else
     ::unsetenv("KIPRJMOD");
 #endif
+    std::filesystem::remove_all(project_dir, cleanup_error);
+}
+
+TEST(KiCadApiNetlistSourceChecks, saved_nested_sheet_and_custom_root_changes_invalidate_the_cached_netlist) {
+    // arrange: a nested project whose root filename differs from the project name
+    const std::filesystem::path project_dir = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "kicad-api-saved-cache";
+    std::error_code cleanup_error;
+    std::filesystem::remove_all(project_dir, cleanup_error);
+    std::filesystem::create_directories(project_dir / "sub", cleanup_error);
+    {
+        std::ofstream project_file(project_dir / "project.kicad_pro", std::ios::out | std::ios::trunc);
+        project_file << "{}";
+        std::ofstream root_file(project_dir / "custom-root.kicad_sch", std::ios::out | std::ios::trunc);
+        root_file << "(kicad_sch)";
+        std::ofstream child_file(project_dir / "sub" / "child.kicad_sch", std::ios::out | std::ios::trunc);
+        child_file << "(kicad_sch)";
+        std::ofstream leaf_file(project_dir / "sub" / "leaf.kicad_sch", std::ios::out | std::ios::trunc);
+        leaf_file << "(kicad_sch)";
+    }
+    const std::string url = "ipc:///tmp/xyce_studio_kicad_api_saved_cache.sock";
+    bool server_error = false;
+    int requests = 0;
+    int exports = 0;
+    std::promise<void> ready;
+    std::jthread server([&] {
+        nng_socket socket;
+        if (nng_rep0_open(&socket) != 0) {
+            server_error = true;
+            ready.set_value();
+            return;
+        }
+        if (nng_listen(socket, url.c_str(), nullptr, 0) != 0) {
+            server_error = true;
+            nng_close(socket);
+            ready.set_value();
+            return;
+        }
+        nng_socket_set_ms(socket, NNG_OPT_RECVTIMEO, 2000);
+        ready.set_value();
+        while (requests < 27) {
+            void* data = nullptr;
+            size_t size = 0;
+            if (nng_recv(socket, &data, &size, NNG_FLAG_ALLOC) != 0) {
+                server_error = true;
+                break;
+            }
+            kiapi::common::ApiRequest request;
+            const bool parsed = request.ParseFromArray(data, static_cast<int>(size));
+            nng_free(data, size);
+            if (!parsed) {
+                server_error = true;
+                break;
+            }
+            requests++;
+            kiapi::common::ApiResponse response;
+            response.mutable_header()->set_kicad_token("server-token");
+            if (request.message().Is<kiapi::common::commands::GetVersion>()) {
+                kiapi::common::commands::GetVersionResponse version_response;
+                version_response.mutable_version()->set_major(11);
+                version_response.mutable_version()->set_full_version("11.0.0-test");
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(version_response);
+            }
+            else if (request.message().Is<kiapi::common::commands::GetOpenDocuments>()) {
+                kiapi::common::commands::GetOpenDocumentsResponse document_response;
+                auto* document = document_response.add_documents();
+                document->set_type(kiapi::common::types::DOCTYPE_SCHEMATIC);
+                document->mutable_project()->set_name("project");
+                document->mutable_project()->set_path(project_dir.string());
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(document_response);
+            }
+            else if (request.message().Is<kiapi::common::commands::GetCurrentVariant>()) {
+                kiapi::common::commands::CurrentVariantResponse variant_response;
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(variant_response);
+            }
+            else if (request.message().Is<kiapi::common::commands::GetDocumentModifiedState>()) {
+                kiapi::common::commands::GetDocumentModifiedStateResponse modified_response;
+                modified_response.set_state(kiapi::common::commands::DMS_UNMODIFIED);
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(modified_response);
+            }
+            else if (request.message().Is<kiapi::schematic::commands::GetSchematicHierarchy>()) {
+                kiapi::schematic::commands::SchematicHierarchyResponse hierarchy_response;
+                auto* root_sheet = hierarchy_response.add_top_level_sheets();
+                root_sheet->mutable_path()->set_path_human_readable("/");
+                root_sheet->set_filename("custom-root.kicad_sch");
+                auto* child_sheet = root_sheet->add_children();
+                child_sheet->mutable_path()->set_path_human_readable("/sub");
+                child_sheet->set_filename("sub/child.kicad_sch");
+                auto* leaf_sheet = child_sheet->add_children();
+                leaf_sheet->mutable_path()->set_path_human_readable("/sub/leaf");
+                leaf_sheet->set_filename("leaf.kicad_sch");
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(hierarchy_response);
+            }
+            else if (request.message().Is<kiapi::schematic::jobs::RunSchematicJobExportNetlist>()) {
+                kiapi::schematic::jobs::RunSchematicJobExportNetlist command;
+                if (!request.message().UnpackTo(&command)) {
+                    server_error = true;
+                    break;
+                }
+                exports++;
+                std::ofstream file(command.job_settings().output_path(), std::ios::out | std::ios::trunc);
+                if (exports == 1)
+                    file << "R1 1 0 1k\n.END\n";
+                else if (exports == 2)
+                    file << "R1 1 0 2k\n.END\n";
+                else if (exports == 3)
+                    file << "R1 1 0 3k\n.END\n";
+                else
+                    file << "R1 1 0 4k\n.END\n";
+                file.close();
+                kiapi::common::types::RunJobResponse job_response;
+                job_response.set_status(kiapi::common::types::JS_SUCCESS);
+                job_response.add_output_path(command.job_settings().output_path());
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(job_response);
+            }
+            else {
+                server_error = true;
+                response.mutable_status()->set_status(kiapi::common::AS_UNHANDLED);
+            }
+            std::string payload;
+            response.SerializeToString(&payload);
+            if (nng_send(socket, payload.data(), payload.size(), 0) != 0) {
+                server_error = true;
+                break;
+            }
+        }
+        nng_close(socket);
+    });
+    ready.get_future().wait();
+    // act: export once, reuse, then touch the custom root and the nested leaf sheet
+    std::optional<KiCadSession> session = KiCadSession::from_connection(std::make_unique<KiCadConnection>(url, "", "test-client"));
+    ASSERT_TRUE(session.has_value());
+    std::unique_ptr<NetlistSource> source = session->take_netlist_source();
+    ASSERT_NE(source, nullptr);
+    const auto [first_reloaded, first_content] = source->load_netlist();
+    const auto [second_reloaded, second_content] = source->load_netlist();
+    std::error_code time_error;
+    const auto root_time = std::filesystem::last_write_time(project_dir / "custom-root.kicad_sch", time_error);
+    ASSERT_FALSE(time_error);
+    std::filesystem::last_write_time(project_dir / "custom-root.kicad_sch", root_time + std::chrono::seconds(2), time_error);
+    ASSERT_FALSE(time_error);
+    const auto [third_reloaded, third_content] = source->load_netlist();
+    const auto leaf_time = std::filesystem::last_write_time(project_dir / "sub" / "leaf.kicad_sch", time_error);
+    ASSERT_FALSE(time_error);
+    std::filesystem::last_write_time(project_dir / "sub" / "leaf.kicad_sch", leaf_time + std::chrono::seconds(2), time_error);
+    ASSERT_FALSE(time_error);
+    const auto [fourth_reloaded, fourth_content] = source->load_netlist();
+    const auto project_time = std::filesystem::last_write_time(project_dir / "project.kicad_pro", time_error);
+    ASSERT_FALSE(time_error);
+    std::filesystem::last_write_time(project_dir / "project.kicad_pro", project_time + std::chrono::seconds(2), time_error);
+    ASSERT_FALSE(time_error);
+    const auto [fifth_reloaded, fifth_content] = source->load_netlist();
+    server.join();
+    // assert
+    ASSERT_FALSE(server_error);
+    EXPECT_EQ(requests, 27);
+    EXPECT_EQ(exports, 4);
+    EXPECT_TRUE(first_reloaded);
+    EXPECT_FALSE(second_reloaded);
+    EXPECT_TRUE(third_reloaded);
+    EXPECT_TRUE(fourth_reloaded);
+    EXPECT_TRUE(fifth_reloaded);
+    EXPECT_EQ(first_content, "R1 1 0 1k\n.END\n");
+    EXPECT_EQ(second_content, "R1 1 0 1k\n.END\n");
+    EXPECT_EQ(third_content, "R1 1 0 2k\n.END\n");
+    EXPECT_EQ(fourth_content, "R1 1 0 3k\n.END\n");
+    EXPECT_EQ(fifth_content, "R1 1 0 4k\n.END\n");
+    std::filesystem::remove_all(project_dir, cleanup_error);
+}
+TEST(KiCadApiNetlistSourceChecks, hierarchy_failure_disables_saved_state_caching) {
+    // arrange: a fake server whose hierarchy query fails while saved exports succeed
+    const std::filesystem::path project_dir = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "kicad-api-hierarchy-failure";
+    std::error_code cleanup_error;
+    std::filesystem::remove_all(project_dir, cleanup_error);
+    std::filesystem::create_directories(project_dir, cleanup_error);
+    {
+        std::ofstream project_file(project_dir / "board.kicad_pro", std::ios::out | std::ios::trunc);
+        project_file << "{}";
+        std::ofstream root_file(project_dir / "board.kicad_sch", std::ios::out | std::ios::trunc);
+        root_file << "(kicad_sch)";
+    }
+    const std::string url = "ipc:///tmp/xyce_studio_kicad_api_hierarchy_failure.sock";
+    bool server_error = false;
+    int requests = 0;
+    int exports = 0;
+    std::promise<void> ready;
+    std::jthread server([&] {
+        nng_socket socket;
+        if (nng_rep0_open(&socket) != 0) {
+            server_error = true;
+            ready.set_value();
+            return;
+        }
+        if (nng_listen(socket, url.c_str(), nullptr, 0) != 0) {
+            server_error = true;
+            nng_close(socket);
+            ready.set_value();
+            return;
+        }
+        nng_socket_set_ms(socket, NNG_OPT_RECVTIMEO, 2000);
+        ready.set_value();
+        while (requests < 14) {
+            void* data = nullptr;
+            size_t size = 0;
+            if (nng_recv(socket, &data, &size, NNG_FLAG_ALLOC) != 0) {
+                server_error = true;
+                break;
+            }
+            kiapi::common::ApiRequest request;
+            const bool parsed = request.ParseFromArray(data, static_cast<int>(size));
+            nng_free(data, size);
+            if (!parsed) {
+                server_error = true;
+                break;
+            }
+            requests++;
+            kiapi::common::ApiResponse response;
+            response.mutable_header()->set_kicad_token("server-token");
+            if (request.message().Is<kiapi::common::commands::GetVersion>()) {
+                kiapi::common::commands::GetVersionResponse version_response;
+                version_response.mutable_version()->set_major(11);
+                version_response.mutable_version()->set_full_version("11.0.0-test");
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(version_response);
+            }
+            else if (request.message().Is<kiapi::common::commands::GetOpenDocuments>()) {
+                kiapi::common::commands::GetOpenDocumentsResponse document_response;
+                auto* document = document_response.add_documents();
+                document->set_type(kiapi::common::types::DOCTYPE_SCHEMATIC);
+                document->mutable_project()->set_name("board");
+                document->mutable_project()->set_path(project_dir.string());
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(document_response);
+            }
+            else if (request.message().Is<kiapi::common::commands::GetCurrentVariant>()) {
+                kiapi::common::commands::CurrentVariantResponse variant_response;
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(variant_response);
+            }
+            else if (request.message().Is<kiapi::common::commands::GetDocumentModifiedState>()) {
+                kiapi::common::commands::GetDocumentModifiedStateResponse modified_response;
+                modified_response.set_state(kiapi::common::commands::DMS_UNMODIFIED);
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(modified_response);
+            }
+            else if (request.message().Is<kiapi::schematic::commands::GetSchematicHierarchy>()) {
+                response.mutable_status()->set_status(kiapi::common::AS_UNHANDLED);
+                response.mutable_status()->set_error_message("hierarchy unavailable");
+            }
+            else if (request.message().Is<kiapi::schematic::jobs::RunSchematicJobExportNetlist>()) {
+                kiapi::schematic::jobs::RunSchematicJobExportNetlist command;
+                if (!request.message().UnpackTo(&command)) {
+                    server_error = true;
+                    break;
+                }
+                exports++;
+                std::ofstream file(command.job_settings().output_path(), std::ios::out | std::ios::trunc);
+                if (exports == 1)
+                    file << "R1 1 0 1k\n.END\n";
+                else
+                    file << "R1 1 0 2k\n.END\n";
+                file.close();
+                kiapi::common::types::RunJobResponse job_response;
+                job_response.set_status(kiapi::common::types::JS_SUCCESS);
+                job_response.add_output_path(command.job_settings().output_path());
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(job_response);
+            }
+            else {
+                server_error = true;
+                response.mutable_status()->set_status(kiapi::common::AS_UNHANDLED);
+            }
+            std::string payload;
+            response.SerializeToString(&payload);
+            if (nng_send(socket, payload.data(), payload.size(), 0) != 0) {
+                server_error = true;
+                break;
+            }
+        }
+        nng_close(socket);
+    });
+    ready.get_future().wait();
+    // act: every load must re-export because the incomplete watch set cannot be cached
+    std::optional<KiCadSession> session = KiCadSession::from_connection(std::make_unique<KiCadConnection>(url, "", "test-client"));
+    ASSERT_TRUE(session.has_value());
+    std::unique_ptr<NetlistSource> source = session->take_netlist_source();
+    ASSERT_NE(source, nullptr);
+    const auto [first_reloaded, first_content] = source->load_netlist();
+    const auto [second_reloaded, second_content] = source->load_netlist();
+    server.join();
+    // assert
+    ASSERT_FALSE(server_error);
+    EXPECT_EQ(requests, 14);
+    EXPECT_EQ(exports, 2);
+    EXPECT_TRUE(first_reloaded);
+    EXPECT_TRUE(second_reloaded);
+    EXPECT_EQ(first_content, "R1 1 0 1k\n.END\n");
+    EXPECT_EQ(second_content, "R1 1 0 2k\n.END\n");
+    std::filesystem::remove_all(project_dir, cleanup_error);
+}
+
+TEST(KiCadApiNetlistSourceChecks, unresolved_hierarchy_filenames_disable_saved_state_caching) {
+    // arrange: a fake server whose hierarchy carries an unexpanded text variable filename
+    const std::filesystem::path project_dir = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "kicad-api-unresolved-sheet";
+    std::error_code cleanup_error;
+    std::filesystem::remove_all(project_dir, cleanup_error);
+    std::filesystem::create_directories(project_dir, cleanup_error);
+    {
+        std::ofstream project_file(project_dir / "board.kicad_pro", std::ios::out | std::ios::trunc);
+        project_file << "{}";
+        std::ofstream root_file(project_dir / "board.kicad_sch", std::ios::out | std::ios::trunc);
+        root_file << "(kicad_sch)";
+    }
+    const std::string url = "ipc:///tmp/xyce_studio_kicad_api_unresolved_sheet.sock";
+    bool server_error = false;
+    int requests = 0;
+    int exports = 0;
+    std::promise<void> ready;
+    std::jthread server([&] {
+        nng_socket socket;
+        if (nng_rep0_open(&socket) != 0) {
+            server_error = true;
+            ready.set_value();
+            return;
+        }
+        if (nng_listen(socket, url.c_str(), nullptr, 0) != 0) {
+            server_error = true;
+            nng_close(socket);
+            ready.set_value();
+            return;
+        }
+        nng_socket_set_ms(socket, NNG_OPT_RECVTIMEO, 2000);
+        ready.set_value();
+        while (requests < 14) {
+            void* data = nullptr;
+            size_t size = 0;
+            if (nng_recv(socket, &data, &size, NNG_FLAG_ALLOC) != 0) {
+                server_error = true;
+                break;
+            }
+            kiapi::common::ApiRequest request;
+            const bool parsed = request.ParseFromArray(data, static_cast<int>(size));
+            nng_free(data, size);
+            if (!parsed) {
+                server_error = true;
+                break;
+            }
+            requests++;
+            kiapi::common::ApiResponse response;
+            response.mutable_header()->set_kicad_token("server-token");
+            if (request.message().Is<kiapi::common::commands::GetVersion>()) {
+                kiapi::common::commands::GetVersionResponse version_response;
+                version_response.mutable_version()->set_major(11);
+                version_response.mutable_version()->set_full_version("11.0.0-test");
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(version_response);
+            }
+            else if (request.message().Is<kiapi::common::commands::GetOpenDocuments>()) {
+                kiapi::common::commands::GetOpenDocumentsResponse document_response;
+                auto* document = document_response.add_documents();
+                document->set_type(kiapi::common::types::DOCTYPE_SCHEMATIC);
+                document->mutable_project()->set_name("board");
+                document->mutable_project()->set_path(project_dir.string());
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(document_response);
+            }
+            else if (request.message().Is<kiapi::common::commands::GetCurrentVariant>()) {
+                kiapi::common::commands::CurrentVariantResponse variant_response;
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(variant_response);
+            }
+            else if (request.message().Is<kiapi::common::commands::GetDocumentModifiedState>()) {
+                kiapi::common::commands::GetDocumentModifiedStateResponse modified_response;
+                modified_response.set_state(kiapi::common::commands::DMS_UNMODIFIED);
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(modified_response);
+            }
+            else if (request.message().Is<kiapi::schematic::commands::GetSchematicHierarchy>()) {
+                kiapi::schematic::commands::SchematicHierarchyResponse hierarchy_response;
+                auto* root_sheet = hierarchy_response.add_top_level_sheets();
+                root_sheet->mutable_path()->set_path_human_readable("/");
+                root_sheet->set_filename("board.kicad_sch");
+                auto* child_sheet = root_sheet->add_children();
+                child_sheet->mutable_path()->set_path_human_readable("/child");
+                child_sheet->set_filename("${SHEET}.kicad_sch");
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(hierarchy_response);
+            }
+            else if (request.message().Is<kiapi::schematic::jobs::RunSchematicJobExportNetlist>()) {
+                kiapi::schematic::jobs::RunSchematicJobExportNetlist command;
+                if (!request.message().UnpackTo(&command)) {
+                    server_error = true;
+                    break;
+                }
+                exports++;
+                std::ofstream file(command.job_settings().output_path(), std::ios::out | std::ios::trunc);
+                if (exports == 1)
+                    file << "R1 1 0 1k\n.END\n";
+                else
+                    file << "R1 1 0 2k\n.END\n";
+                file.close();
+                kiapi::common::types::RunJobResponse job_response;
+                job_response.set_status(kiapi::common::types::JS_SUCCESS);
+                job_response.add_output_path(command.job_settings().output_path());
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(job_response);
+            }
+            else {
+                server_error = true;
+                response.mutable_status()->set_status(kiapi::common::AS_UNHANDLED);
+            }
+            std::string payload;
+            response.SerializeToString(&payload);
+            if (nng_send(socket, payload.data(), payload.size(), 0) != 0) {
+                server_error = true;
+                break;
+            }
+        }
+        nng_close(socket);
+    });
+    ready.get_future().wait();
+    // act: both loads must export because an unresolved sheet disables saved caching
+    std::optional<KiCadSession> session = KiCadSession::from_connection(std::make_unique<KiCadConnection>(url, "", "test-client"));
+    ASSERT_TRUE(session.has_value());
+    std::unique_ptr<NetlistSource> source = session->take_netlist_source();
+    ASSERT_NE(source, nullptr);
+    const auto [first_reloaded, first_content] = source->load_netlist();
+    const auto [second_reloaded, second_content] = source->load_netlist();
+    server.join();
+    // assert
+    ASSERT_FALSE(server_error);
+    EXPECT_EQ(requests, 14);
+    EXPECT_EQ(exports, 2);
+    EXPECT_TRUE(first_reloaded);
+    EXPECT_TRUE(second_reloaded);
+    EXPECT_EQ(first_content, "R1 1 0 1k\n.END\n");
+    EXPECT_EQ(second_content, "R1 1 0 2k\n.END\n");
+    std::filesystem::remove_all(project_dir, cleanup_error);
+}
+
+TEST(KiCadApiNetlistSourceChecks, deleted_watched_sheet_invalidates_and_resets_the_cache) {
+    // arrange: a fake server and a two-sheet project whose child sheet is removed after caching
+    const std::filesystem::path project_dir = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "kicad-api-deleted-sheet";
+    std::error_code cleanup_error;
+    std::filesystem::remove_all(project_dir, cleanup_error);
+    std::filesystem::create_directories(project_dir, cleanup_error);
+    {
+        std::ofstream project_file(project_dir / "board.kicad_pro", std::ios::out | std::ios::trunc);
+        project_file << "{}";
+        std::ofstream root_file(project_dir / "board.kicad_sch", std::ios::out | std::ios::trunc);
+        root_file << "(kicad_sch)";
+        std::ofstream child_file(project_dir / "child.kicad_sch", std::ios::out | std::ios::trunc);
+        child_file << "(kicad_sch)";
+    }
+    const std::string url = "ipc:///tmp/xyce_studio_kicad_api_deleted_sheet.sock";
+    bool server_error = false;
+    int requests = 0;
+    int exports = 0;
+    std::promise<void> ready;
+    std::jthread server([&] {
+        nng_socket socket;
+        if (nng_rep0_open(&socket) != 0) {
+            server_error = true;
+            ready.set_value();
+            return;
+        }
+        if (nng_listen(socket, url.c_str(), nullptr, 0) != 0) {
+            server_error = true;
+            nng_close(socket);
+            ready.set_value();
+            return;
+        }
+        nng_socket_set_ms(socket, NNG_OPT_RECVTIMEO, 2000);
+        ready.set_value();
+        while (requests < 22) {
+            void* data = nullptr;
+            size_t size = 0;
+            if (nng_recv(socket, &data, &size, NNG_FLAG_ALLOC) != 0) {
+                server_error = true;
+                break;
+            }
+            kiapi::common::ApiRequest request;
+            const bool parsed = request.ParseFromArray(data, static_cast<int>(size));
+            nng_free(data, size);
+            if (!parsed) {
+                server_error = true;
+                break;
+            }
+            requests++;
+            kiapi::common::ApiResponse response;
+            response.mutable_header()->set_kicad_token("server-token");
+            if (request.message().Is<kiapi::common::commands::GetVersion>()) {
+                kiapi::common::commands::GetVersionResponse version_response;
+                version_response.mutable_version()->set_major(11);
+                version_response.mutable_version()->set_full_version("11.0.0-test");
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(version_response);
+            }
+            else if (request.message().Is<kiapi::common::commands::GetOpenDocuments>()) {
+                kiapi::common::commands::GetOpenDocumentsResponse document_response;
+                auto* document = document_response.add_documents();
+                document->set_type(kiapi::common::types::DOCTYPE_SCHEMATIC);
+                document->mutable_project()->set_name("board");
+                document->mutable_project()->set_path(project_dir.string());
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(document_response);
+            }
+            else if (request.message().Is<kiapi::common::commands::GetCurrentVariant>()) {
+                kiapi::common::commands::CurrentVariantResponse variant_response;
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(variant_response);
+            }
+            else if (request.message().Is<kiapi::common::commands::GetDocumentModifiedState>()) {
+                kiapi::common::commands::GetDocumentModifiedStateResponse modified_response;
+                modified_response.set_state(kiapi::common::commands::DMS_UNMODIFIED);
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(modified_response);
+            }
+            else if (request.message().Is<kiapi::schematic::commands::GetSchematicHierarchy>()) {
+                kiapi::schematic::commands::SchematicHierarchyResponse hierarchy_response;
+                auto* root_sheet = hierarchy_response.add_top_level_sheets();
+                root_sheet->mutable_path()->set_path_human_readable("/");
+                root_sheet->set_filename("board.kicad_sch");
+                auto* child_sheet = root_sheet->add_children();
+                child_sheet->mutable_path()->set_path_human_readable("/child");
+                child_sheet->set_filename("child.kicad_sch");
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(hierarchy_response);
+            }
+            else if (request.message().Is<kiapi::schematic::jobs::RunSchematicJobExportNetlist>()) {
+                kiapi::schematic::jobs::RunSchematicJobExportNetlist command;
+                if (!request.message().UnpackTo(&command)) {
+                    server_error = true;
+                    break;
+                }
+                exports++;
+                std::ofstream file(command.job_settings().output_path(), std::ios::out | std::ios::trunc);
+                if (exports == 1)
+                    file << "R1 1 0 1k\n.END\n";
+                else if (exports == 2)
+                    file << "R1 1 0 2k\n.END\n";
+                else
+                    file << "R1 1 0 3k\n.END\n";
+                file.close();
+                kiapi::common::types::RunJobResponse job_response;
+                job_response.set_status(kiapi::common::types::JS_SUCCESS);
+                job_response.add_output_path(command.job_settings().output_path());
+                response.mutable_status()->set_status(kiapi::common::AS_OK);
+                response.mutable_message()->PackFrom(job_response);
+            }
+            else {
+                server_error = true;
+                response.mutable_status()->set_status(kiapi::common::AS_UNHANDLED);
+            }
+            std::string payload;
+            response.SerializeToString(&payload);
+            if (nng_send(socket, payload.data(), payload.size(), 0) != 0) {
+                server_error = true;
+                break;
+            }
+        }
+        nng_close(socket);
+    });
+    ready.get_future().wait();
+    // act: cache once, delete the watched child sheet, then load twice to prove reset
+    std::optional<KiCadSession> session = KiCadSession::from_connection(std::make_unique<KiCadConnection>(url, "", "test-client"));
+    ASSERT_TRUE(session.has_value());
+    std::unique_ptr<NetlistSource> source = session->take_netlist_source();
+    ASSERT_NE(source, nullptr);
+    const auto [first_reloaded, first_content] = source->load_netlist();
+    const auto [second_reloaded, second_content] = source->load_netlist();
+    std::filesystem::remove(project_dir / "child.kicad_sch", cleanup_error);
+    const auto [third_reloaded, third_content] = source->load_netlist();
+    const auto [fourth_reloaded, fourth_content] = source->load_netlist();
+    server.join();
+    // assert
+    ASSERT_FALSE(server_error);
+    EXPECT_EQ(requests, 22);
+    EXPECT_EQ(exports, 3);
+    EXPECT_TRUE(first_reloaded);
+    EXPECT_FALSE(second_reloaded);
+    EXPECT_TRUE(third_reloaded);
+    EXPECT_TRUE(fourth_reloaded);
+    EXPECT_EQ(first_content, "R1 1 0 1k\n.END\n");
+    EXPECT_EQ(second_content, "R1 1 0 1k\n.END\n");
+    EXPECT_EQ(third_content, "R1 1 0 2k\n.END\n");
+    EXPECT_EQ(fourth_content, "R1 1 0 3k\n.END\n");
     std::filesystem::remove_all(project_dir, cleanup_error);
 }
