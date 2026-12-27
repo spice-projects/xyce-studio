@@ -34,7 +34,8 @@ protobuf_generate(
     IMPORT_DIRS "${KICAD_PROTO_DIR}"
     PROTOC_OUT_DIR "${KICAD_PROTO_OUT_DIR}"
 )
-target_include_directories(kicad-proto PUBLIC "${KICAD_PROTO_OUT_DIR}")
+# the generated protobuf headers are compiler output, so their own diagnostics stay out of the project build
+target_include_directories(kicad-proto SYSTEM PUBLIC "${KICAD_PROTO_OUT_DIR}")
 target_link_libraries(kicad-proto PUBLIC protobuf::libprotobuf)
 
 if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
