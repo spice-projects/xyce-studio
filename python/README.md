@@ -4,6 +4,16 @@ Pure Python client for the live bridge a running Xyce Studio exposes. It uses on
 
 ## Install
 
+Every Xyce Studio release publishes the client as a wheel whose version matches the release tag (`v1.5` publishes version `1.5`). Install it directly from the release URL, replacing `<version>` with the release version (the tag without the leading `v`):
+
+```sh
+pip install https://github.com/spice-projects/xyce-studio/releases/download/v<version>/xyce_studio_client-<version>-py3-none-any.whl
+```
+
+A source distribution (`xyce_studio_client-<version>.tar.gz`) is published beside the wheel on the [releases page](https://github.com/spice-projects/xyce-studio/releases).
+
+For development from a repository checkout:
+
 ```sh
 pip install -e python
 ```
