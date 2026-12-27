@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <filesystem>
+#include <mutex>
 #include <utility>
 
 #include "albor/application/application.h"
@@ -187,12 +188,71 @@ namespace
     }
 } // namespace
 
+struct studio::MainWindowView::CapabilityProbeTarget
+{
+    // guards the view and application pointers a worker reads
+    std::mutex mutex;
+    // the application that owns the event loop, null once torn down
+    albor::Application* application = nullptr;
+    // the live view, null once torn down
+    MainWindowView* view = nullptr;
+};
+
 studio::MainWindowView::MainWindowView(albor::Application& application) :
-    m_app(&application) {}
+    m_app(&application) {
+    // share the target between the view and the worker callback
+    m_capability_target = std::make_shared<CapabilityProbeTarget>();
+    m_capability_target->application = &application;
+    m_capability_target->view = this;
+    // the worker holds only a weak reference, so a destroyed view can never be reached
+    std::weak_ptr<CapabilityProbeTarget> weak_target = m_capability_target;
+    // a completed probe arrives on the worker thread and is pushed onto the ui thread
+    m_capability_probe.set_outcome_callback([weak_target](const CapabilityProbeOutcome& outcome) {
+        // a destroyed view has no target to reach
+        auto target = weak_target.lock();
+        if (!target)
+            return;
+        // read the application pointer while the view is still alive
+        albor::Application* application_host = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(target->mutex);
+            if (target->view == nullptr || target->application == nullptr)
+                return;
+            application_host = target->application;
+        }
+        // post the result onto the ui thread
+        application_host->post([weak_target, outcome] {
+            // a posted result drops when the target is gone
+            auto posted_target = weak_target.lock();
+            if (!posted_target)
+                return;
+            // resolve the live view under the lock
+            MainWindowView* view = nullptr;
+            {
+                std::lock_guard<std::mutex> lock(posted_target->mutex);
+                view = posted_target->view;
+            }
+            // a destroyed view drops the posted result
+            if (view != nullptr)
+                view->apply_capability_probe_outcome(outcome);
+        });
+    });
+}
 
 studio::MainWindowView::~MainWindowView() { detach(); }
 
 void studio::MainWindowView::detach() {
+    // a pending capability probe can no longer reach the presenter
+    if (m_capability_target != nullptr) {
+        // stop the worker from posting or touching the view
+        std::lock_guard<std::mutex> lock(m_capability_target->mutex);
+        m_capability_target->view = nullptr;
+        m_capability_target->application = nullptr;
+    }
+    // drop the presenter callback waiting for the probe
+    m_pending_capability_callback = nullptr;
+    // stop the active capability probe promptly
+    m_capability_probe.cancel();
     // the presenter no longer exists, so the runner's teardown callbacks report nowhere
     m_events = nullptr;
     // a running simulation stops so its reader threads join before the ui dies
@@ -329,6 +389,17 @@ void studio::MainWindowView::on_window_closed(albor::WindowHandle handle) {
     // ignore windows this view does not own
     if (!(handle == m_handle))
         return;
+    // a pending capability probe can no longer reach the presenter
+    if (m_capability_target != nullptr) {
+        // stop the worker from posting or touching the view
+        std::lock_guard<std::mutex> lock(m_capability_target->mutex);
+        m_capability_target->view = nullptr;
+        m_capability_target->application = nullptr;
+    }
+    // drop the presenter callback waiting for the probe
+    m_pending_capability_callback = nullptr;
+    // stop the active capability probe promptly
+    m_capability_probe.cancel();
     // the toolbar buttons die with the facade, so their cached handles drop first
     m_toolbar_icons.clear();
     // the theme bindings die with the tree, which the appearance route must not reach
@@ -648,7 +719,37 @@ void studio::MainWindowView::copy_output() {
         clipboard->set_text(m_output_text);
 }
 
-void studio::MainWindowView::start_simulation_process(const std::string& program, const std::filesystem::path& netlist_path, const std::filesystem::path& working_directory) {
+void studio::MainWindowView::probe_xyce_parallel_capability(std::string xyce_executable_path, std::function<void(bool)> callback) {
+    // a view without a facade cannot run the probe
+    if (m_root == nullptr || xyce_executable_path.empty()) {
+        // report the binary as unsupported on the calling thread
+        if (callback)
+            callback(false);
+        return;
+    }
+    // remember the callback the final outcome resolves
+    m_pending_capability_callback = std::move(callback);
+    // start a capability-only round, superseding any previous launch probe
+    m_capability_probe.start(xyce_executable_path, "");
+}
+
+void studio::MainWindowView::apply_capability_probe_outcome(const CapabilityProbeOutcome& outcome) {
+    // a newer probe already replaced this result
+    if (outcome.generation != m_capability_probe.generation())
+        return;
+    // a capability-only round has no launcher phase to wait for
+    if (!outcome.launcher_probed)
+        return;
+    // take the pending callback so a reentrant click can queue a new probe
+    auto callback = std::move(m_pending_capability_callback);
+    // drop the stored callback before invoking it
+    m_pending_capability_callback = nullptr;
+    // report whether the classification found MPI support
+    if (callback)
+        callback(outcome.capabilities.has_value() && outcome.capabilities->is_parallel);
+}
+
+void studio::MainWindowView::start_simulation_process(const std::vector<std::string>& argv, const std::filesystem::path& working_directory) {
     // recreate the runner so a finished process never blocks the next run
     m_simulation_runner = std::make_unique<SimulationRunner>([this](std::function<void()> task) {
         // the runner dispatches its callbacks onto the ui thread, which the event loop owns
@@ -667,7 +768,7 @@ void studio::MainWindowView::start_simulation_process(const std::string& program
         if (m_events != nullptr)
             m_events->on_simulation_finished(exit_code, was_canceled);
     });
-    m_simulation_runner->start(program, netlist_path, working_directory);
+    m_simulation_runner->start(argv, working_directory);
 }
 
 void studio::MainWindowView::cancel_simulation_process() {

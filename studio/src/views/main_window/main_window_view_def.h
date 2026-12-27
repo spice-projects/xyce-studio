@@ -2,9 +2,11 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "simulation/xyce_log_parser.h"
 
@@ -116,8 +118,11 @@ namespace studio
         // hand out how many lines the output log holds, which the parser rows are indexed by
         [[nodiscard]] virtual std::size_t output_line_count() const = 0;
 
-        // launch the simulation process over the given netlist, which streams its console output
-        virtual void start_simulation_process(const std::string& program, const std::filesystem::path& netlist_path, const std::filesystem::path& working_directory) = 0;
+        // probe whether the given Xyce executable reports MPI support, invoking the callback on the ui thread
+        virtual void probe_xyce_parallel_capability(std::string xyce_executable_path, std::function<void(bool)> callback) = 0;
+
+        // launch the command whose final argument is the netlist, streaming its console output
+        virtual void start_simulation_process(const std::vector<std::string>& argv, const std::filesystem::path& working_directory) = 0;
 
         // request a graceful shutdown of the running simulation process
         virtual void cancel_simulation_process() = 0;

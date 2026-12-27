@@ -1,13 +1,33 @@
-// the plugin configuration dialog, seeded with the current Xyce path
+// the Xyce configuration dialog, seeded with the current Xyce path and parallel settings
 component PluginConfigDialog {
     // the path the user is editing, fed back to the host on accept
     inout property<string> path: "";
+    // the capability status line shown below the path
+    in property<string> capabilities_text: "Detecting…";
+    // whether the probed Xyce build reports MPI support
+    in property<bool> parallel_capable: false;
+    // whether a parallel run is requested
+    inout property<bool> parallel_enabled: false;
+    // the MPI launcher path the user selected
+    inout property<string> launcher_path: "";
+    // the launcher version banner, empty when unavailable
+    in property<string> launcher_version: "";
+    // the hint describing the launcher slot count
+    in property<string> slots_hint: "";
+    // the process count the user selected
+    inout property<float> process_count: 2.0;
+    // the additional launcher arguments
+    inout property<string> launcher_arguments: "";
+    // whether the OK action is enabled while validation is possible
+    in property<bool> accept_enabled: true;
     // whether the validation message is part of the layout
     in property<bool> show_error: false;
     // the validation message shown while show_error holds
     in property<string> error_message: "";
 
     signal browse_clicked();
+    signal path_edited(string value);
+    signal launcher_browse_clicked();
     signal accepted();
     signal dismissed();
 
@@ -19,7 +39,7 @@ component PluginConfigDialog {
             vertical_align: Align.stretch;
 
             Column {
-                spacing: 12px;
+                spacing: 10px;
                 vertical_align: Align.stretch;
 
                 Row {
@@ -39,6 +59,7 @@ component PluginConfigDialog {
                         horizontal_align: Align.stretch;
                         on_changed: {
                             path = value;
+                            path_edited(value);
                         }
                     }
 
@@ -47,6 +68,141 @@ component PluginConfigDialog {
                         text: "Browse...";
                         on_clicked: {
                             browse_clicked();
+                        }
+                    }
+                }
+
+                // the capability line is always visible beside the configured binary
+                Label {
+                    id: plugin_config_capabilities;
+                    text: capabilities_text;
+                    font_size: 12px;
+                }
+
+                // the parallel section appears only for an MPI-capable binary
+                Column {
+                    id: plugin_config_parallel_section;
+                    visible: parallel_capable;
+                    spacing: 10px;
+
+                    Row {
+                        spacing: 8px;
+
+                        CheckBox {
+                            id: plugin_config_parallel_enabled;
+                            checked: parallel_enabled;
+                            on_toggled: {
+                                parallel_enabled = checked;
+                            }
+                        }
+
+                        Label {
+                            text: "Run simulations in parallel";
+                            vertical_align: Align.center;
+                        }
+                    }
+
+                    // launcher, process count and extra arguments appear while parallel runs are enabled
+                    Column {
+                        id: plugin_config_parallel_rows;
+                        visible: parallel_capable && parallel_enabled;
+                        spacing: 8px;
+
+                        Row {
+                            spacing: 10px;
+                            horizontal_align: Align.stretch;
+
+                            SizedBox {
+                                min_width: 84px;
+
+                                Label {
+                                    text: "Launcher:";
+                                    vertical_align: Align.center;
+                                }
+                            }
+
+                            TextField {
+                                id: plugin_config_launcher_path;
+                                value: launcher_path;
+                                read_only: true;
+                                horizontal_align: Align.stretch;
+                            }
+
+                            Button {
+                                id: plugin_config_launcher_browse;
+                                text: "Browse...";
+                                on_clicked: {
+                                    launcher_browse_clicked();
+                                }
+                            }
+                        }
+
+                        // the launcher version line appears when the launcher identified itself
+                        Label {
+                            id: plugin_config_launcher_version;
+                            visible: launcher_version != "";
+                            text: launcher_version;
+                            font_size: 11px;
+                        }
+
+                        Row {
+                            spacing: 10px;
+
+                            SizedBox {
+                                min_width: 84px;
+
+                                Label {
+                                    text: "Processes:";
+                                    vertical_align: Align.center;
+                                }
+                            }
+
+                            NumericStepper {
+                                id: plugin_config_process_count;
+                                value: process_count;
+                                min: 2.0;
+                                max: 1024.0;
+                                step: 1.0;
+                                on_changed: {
+                                    process_count = value;
+                                }
+                            }
+
+                            Label {
+                                id: plugin_config_slots_hint;
+                                text: slots_hint;
+                                font_size: 11px;
+                                vertical_align: Align.center;
+                            }
+                        }
+
+                        Row {
+                            spacing: 10px;
+                            horizontal_align: Align.stretch;
+
+                            SizedBox {
+                                min_width: 84px;
+
+                                Label {
+                                    text: "Arguments:";
+                                    vertical_align: Align.center;
+                                }
+                            }
+
+                            TextField {
+                                id: plugin_config_launcher_arguments;
+                                value: launcher_arguments;
+                                placeholder: "--oversubscribe";
+                                horizontal_align: Align.stretch;
+                                on_changed: {
+                                    launcher_arguments = value;
+                                }
+                            }
+                        }
+
+                        Label {
+                            text: "Additional launcher arguments are inserted before -np, for example --oversubscribe or --hostfile.";
+                            font_size: 11px;
                         }
                     }
                 }
@@ -104,6 +260,7 @@ component PluginConfigDialog {
                         id: plugin_config_ok;
                         text: "OK";
                         default: true;
+                        disabled: !accept_enabled;
                         on_clicked: {
                             accepted();
                         }

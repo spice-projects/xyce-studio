@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -18,8 +19,9 @@ namespace
     class FakeView final : public studio::PluginConfigDialogView
     {
     public:
-        void show(std::string_view current_path, studio::PluginConfigDialogEvents& new_events) override {
-            shown_path = std::string(current_path);
+        void show(const studio::PluginConfigDialogSeed& seed, studio::PluginConfigDialogEvents& new_events) override {
+            shown_seed = seed;
+            shown_path = seed.xyce_path;
             events = &new_events;
             show_count++;
             // a failed surface reports the close through the same seam the real view uses
@@ -31,7 +33,8 @@ namespace
 
         void show_error(std::string_view message) override { errors.emplace_back(message); }
 
-        // the value the presenter seeded into the view
+        // the values the presenter seeded into the view
+        studio::PluginConfigDialogSeed shown_seed;
         std::string shown_path;
 
         // the presenter that receives the simulated user actions
@@ -134,7 +137,9 @@ TEST(StudioPluginConfigPresenterChecks, accept_saves_the_trimmed_path_and_closes
     EXPECT_EQ(view.shown_path, "");
     EXPECT_EQ(view.close_count, 0);
     // act: the field carries surrounding whitespace
-    view.events->on_accept("  " + executable.string() + "  \n");
+    studio::PluginConfigDialogForm form;
+    form.xyce_path = "  " + executable.string() + "  \n";
+    view.events->on_accept(form);
     // assert: the trimmed path is saved, the callback runs and the view closes
     EXPECT_EQ(view.close_count, 1);
     EXPECT_TRUE(saved);
@@ -172,7 +177,9 @@ TEST(StudioPluginConfigPresenterChecks, empty_path_shows_required_error) {
     presenter.show(view, PluginConfig(""), {});
     ASSERT_NE(view.events, nullptr);
     // act: the field only carries whitespace
-    view.events->on_accept(" \t\r\n ");
+    studio::PluginConfigDialogForm form;
+    form.xyce_path = " \t\r\n ";
+    view.events->on_accept(form);
     // assert: the presenter reports the required message and keeps the dialog open
     ASSERT_EQ(view.errors.size(), 1);
     EXPECT_EQ(view.errors[0], "Xyce executable path is required");
@@ -189,7 +196,9 @@ TEST(StudioPluginConfigPresenterChecks, non_executable_path_shows_invalid_error)
     presenter.show(view, PluginConfig(""), {});
     ASSERT_NE(view.events, nullptr);
     // act: accept a path that is not an executable file
-    view.events->on_accept(missing.string());
+    studio::PluginConfigDialogForm form;
+    form.xyce_path = missing.string();
+    view.events->on_accept(form);
     // assert: the presenter reports the invalid message and keeps the dialog open
     ASSERT_EQ(view.errors.size(), 1);
     EXPECT_EQ(view.errors[0], "Selected path is not an executable file");
@@ -219,7 +228,9 @@ TEST(StudioPluginConfigPresenterChecks, stale_accept_cancel_and_close_are_ignore
     studio::PluginConfigPresenter presenter;
     // act: deliver every stale notification a late window may raise
     presenter.on_dialog_closed();
-    presenter.on_accept("anything");
+    studio::PluginConfigDialogForm form;
+    form.xyce_path = "anything";
+    presenter.on_accept(form);
     presenter.on_cancel();
     // assert: no surface action ran and no validation message was produced
     EXPECT_EQ(view.show_count, 0);
@@ -269,7 +280,9 @@ TEST(StudioPluginConfigPresenterChecks, accept_without_callback_still_closes) {
     // act: open without a result callback and accept a valid path
     presenter.show(view, PluginConfig(""), {});
     ASSERT_NE(view.events, nullptr);
-    view.events->on_accept(executable.string());
+    studio::PluginConfigDialogForm form;
+    form.xyce_path = executable.string();
+    view.events->on_accept(form);
     // assert: the dialog still saves and closes even when nobody listens for the result
     EXPECT_EQ(view.close_count, 1);
     EXPECT_TRUE(view.errors.empty());
@@ -286,7 +299,9 @@ TEST(StudioPluginConfigPresenterChecks, failed_show_resets_the_presenter) {
     ASSERT_EQ(view.show_count, 1);
     ASSERT_NE(view.events, nullptr);
     // act: a late accept is stale because the presenter already reset
-    view.events->on_accept("anything");
+    studio::PluginConfigDialogForm stale_form;
+    stale_form.xyce_path = "anything";
+    view.events->on_accept(stale_form);
     // assert: no surface action ran for the stale accept
     EXPECT_EQ(view.close_count, 0);
     EXPECT_TRUE(view.errors.empty());
@@ -301,4 +316,161 @@ TEST(StudioPluginConfigPresenterChecks, failed_show_resets_the_presenter) {
     view.events->on_cancel();
     // assert: the second surface closed
     EXPECT_EQ(view.close_count, 1);
+}
+
+TEST(StudioPluginConfigPresenterChecks, show_seeds_the_parallel_configuration) {
+    // arrange
+    FakeView view;
+    studio::PluginConfigPresenter presenter;
+    PluginConfig current("/usr/bin/env");
+    current.set_parallel_enabled(true);
+    current.set_mpi_launcher_path("/usr/bin/mpirun");
+    current.set_process_count(6);
+    current.set_mpi_launcher_arguments("--oversubscribe");
+    // act
+    presenter.show(view, current, {});
+    // assert
+    EXPECT_EQ(view.shown_seed.xyce_path, "/usr/bin/env");
+    EXPECT_TRUE(view.shown_seed.parallel_enabled);
+    EXPECT_EQ(view.shown_seed.launcher_path, "/usr/bin/mpirun");
+    EXPECT_EQ(view.shown_seed.process_count, 6);
+    EXPECT_EQ(view.shown_seed.launcher_arguments, "--oversubscribe");
+}
+
+TEST(StudioPluginConfigPresenterChecks, accept_saves_the_parallel_configuration) {
+    // arrange
+    const std::filesystem::path test_root = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "accept-parallel";
+    ConfigHome config_home(test_root / "config");
+    const std::string self = testing::internal::GetArgvs()[0];
+    FakeView view;
+    studio::PluginConfigPresenter presenter;
+    PluginConfig saved_config;
+    presenter.show(view, PluginConfig(""), [&saved_config](const PluginConfig& config) { saved_config = config; });
+    studio::PluginConfigDialogForm form;
+    form.xyce_path = self;
+    form.parallel_enabled = true;
+    form.parallel_capable = true;
+    form.launcher_path = self;
+    form.process_count = 4;
+    form.slots_known = true;
+    form.available_slots = 6;
+    form.launcher_arguments = " --oversubscribe ";
+    // act
+    view.events->on_accept(form);
+    // assert
+    EXPECT_EQ(view.close_count, 1);
+    EXPECT_TRUE(view.errors.empty());
+    EXPECT_TRUE(saved_config.parallel_enabled());
+    EXPECT_EQ(saved_config.mpi_launcher_path(), self);
+    EXPECT_EQ(saved_config.process_count(), 4u);
+    EXPECT_EQ(saved_config.mpi_launcher_arguments(), "--oversubscribe");
+    const PluginConfig loaded = PluginConfig::load();
+    EXPECT_TRUE(loaded.parallel_enabled());
+    EXPECT_EQ(loaded.mpi_launcher_path(), self);
+    EXPECT_EQ(loaded.process_count(), 4u);
+    EXPECT_EQ(loaded.mpi_launcher_arguments(), "--oversubscribe");
+}
+
+TEST(StudioPluginConfigPresenterChecks, accept_drops_the_parallel_flag_for_a_serial_binary) {
+    // arrange
+    const std::filesystem::path test_root = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "accept-serial-drop";
+    ConfigHome config_home(test_root / "config");
+    const std::string self = testing::internal::GetArgvs()[0];
+    FakeView view;
+    studio::PluginConfigPresenter presenter;
+    PluginConfig saved_config;
+    presenter.show(view, PluginConfig(""), [&saved_config](const PluginConfig& config) { saved_config = config; });
+    studio::PluginConfigDialogForm form;
+    form.xyce_path = self;
+    form.parallel_enabled = true;
+    form.parallel_capable = false;
+    form.launcher_path = self;
+    form.process_count = 4;
+    // act
+    view.events->on_accept(form);
+    // assert
+    EXPECT_EQ(view.close_count, 1);
+    EXPECT_FALSE(saved_config.parallel_enabled());
+}
+
+TEST(StudioPluginConfigPresenterChecks, accept_parallel_without_a_launcher_shows_an_error) {
+    // arrange
+    const std::string self = testing::internal::GetArgvs()[0];
+    FakeView view;
+    studio::PluginConfigPresenter presenter;
+    presenter.show(view, PluginConfig(""), {});
+    studio::PluginConfigDialogForm form;
+    form.xyce_path = self;
+    form.parallel_enabled = true;
+    form.parallel_capable = true;
+    form.launcher_path = "   ";
+    form.process_count = 4;
+    // act
+    view.events->on_accept(form);
+    // assert
+    ASSERT_EQ(view.errors.size(), 1);
+    EXPECT_EQ(view.errors[0], "MPI launcher path is required for a parallel run");
+    EXPECT_EQ(view.close_count, 0);
+}
+
+TEST(StudioPluginConfigPresenterChecks, accept_parallel_with_an_invalid_launcher_shows_an_error) {
+    // arrange
+    const std::string self = testing::internal::GetArgvs()[0];
+    FakeView view;
+    studio::PluginConfigPresenter presenter;
+    presenter.show(view, PluginConfig(""), {});
+    studio::PluginConfigDialogForm form;
+    form.xyce_path = self;
+    form.parallel_enabled = true;
+    form.parallel_capable = true;
+    form.launcher_path = "/nonexistent/path/to/mpirun";
+    form.process_count = 4;
+    // act
+    view.events->on_accept(form);
+    // assert
+    ASSERT_EQ(view.errors.size(), 1);
+    EXPECT_EQ(view.errors[0], "Selected MPI launcher is not an executable file");
+    EXPECT_EQ(view.close_count, 0);
+}
+
+TEST(StudioPluginConfigPresenterChecks, accept_parallel_with_too_few_slots_shows_an_error) {
+    // arrange
+    const std::string self = testing::internal::GetArgvs()[0];
+    FakeView view;
+    studio::PluginConfigPresenter presenter;
+    presenter.show(view, PluginConfig(""), {});
+    studio::PluginConfigDialogForm form;
+    form.xyce_path = self;
+    form.parallel_enabled = true;
+    form.parallel_capable = true;
+    form.launcher_path = self;
+    form.process_count = 2;
+    form.slots_known = true;
+    form.available_slots = 1;
+    // act
+    view.events->on_accept(form);
+    // assert
+    ASSERT_EQ(view.errors.size(), 1);
+    EXPECT_EQ(view.errors[0], "The MPI launcher reports fewer than two slots, so a parallel run cannot start");
+    EXPECT_EQ(view.close_count, 0);
+}
+
+TEST(StudioPluginConfigPresenterChecks, accept_parallel_with_a_single_process_shows_an_error) {
+    // arrange
+    const std::string self = testing::internal::GetArgvs()[0];
+    FakeView view;
+    studio::PluginConfigPresenter presenter;
+    presenter.show(view, PluginConfig(""), {});
+    studio::PluginConfigDialogForm form;
+    form.xyce_path = self;
+    form.parallel_enabled = true;
+    form.parallel_capable = true;
+    form.launcher_path = self;
+    form.process_count = 1;
+    // act
+    view.events->on_accept(form);
+    // assert
+    ASSERT_EQ(view.errors.size(), 1);
+    EXPECT_EQ(view.errors[0], "Process count must be at least 2");
+    EXPECT_EQ(view.close_count, 0);
 }

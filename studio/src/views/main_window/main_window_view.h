@@ -15,6 +15,7 @@
 #include "albor/render/image_resource.h"
 #include "albor/window/window_handle.h"
 #include "charts/chart_palette.h"
+#include "config/capability_probe_runner.h"
 #include "runner/simulation_runner.h"
 #include "views/main_window/main_window_view_def.h"
 
@@ -90,6 +91,9 @@ namespace studio
         // clear the borrowed facade when the application reports the window is gone
         void on_window_closed(albor::WindowHandle handle);
 
+        // apply a completed launch capability probe on the ui thread
+        void apply_capability_probe_outcome(const CapabilityProbeOutcome& outcome);
+
         // install the presenter that receives the shell interactions; null clears it
         void set_event_handler(MainWindowViewEvents* handler) override;
 
@@ -141,8 +145,11 @@ namespace studio
         // hand out how many lines the output log holds
         [[nodiscard]] std::size_t output_line_count() const override;
 
-        // launch the simulation process over the given netlist
-        void start_simulation_process(const std::string& program, const std::filesystem::path& netlist_path, const std::filesystem::path& working_directory) override;
+        // probe whether the given Xyce executable reports MPI support
+        void probe_xyce_parallel_capability(std::string xyce_executable_path, std::function<void(bool)> callback) override;
+
+        // launch the command whose final argument is the netlist
+        void start_simulation_process(const std::vector<std::string>& argv, const std::filesystem::path& working_directory) override;
 
         // request a graceful shutdown of the running simulation process
         void cancel_simulation_process() override;
@@ -255,6 +262,16 @@ namespace studio
 
         // the simulation process, recreated for every run
         std::unique_ptr<SimulationRunner> m_simulation_runner;
+
+        // the shared target the launch capability probe callback checks before posting
+        struct CapabilityProbeTarget;
+        std::shared_ptr<CapabilityProbeTarget> m_capability_target;
+
+        // the background probe that classifies the Xyce binary before a parallel launch
+        CapabilityProbeRunner m_capability_probe;
+
+        // the presenter callback waiting for the launch capability probe
+        std::function<void(bool)> m_pending_capability_callback;
 
         // the guard a posted view task observes, so none outlives the view
         albor::LifetimeTokenSource m_lifetime;

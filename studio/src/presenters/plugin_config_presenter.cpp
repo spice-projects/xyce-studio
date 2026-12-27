@@ -1,27 +1,41 @@
 #include "presenters/plugin_config_presenter.h"
 
-#include <cstddef>
 #include <string>
-#include <string_view>
 #include <utility>
+
+#include "config/parallel_configuration.h"
+#include "config/xyce_capabilities.h"
 
 namespace
 {
     // validation feedback strings
     constexpr const char* REQUIRED_ERROR = "Xyce executable path is required";
     constexpr const char* INVALID_ERROR = "Selected path is not an executable file";
+    constexpr const char* LAUNCHER_REQUIRED_ERROR = "MPI launcher path is required for a parallel run";
+    constexpr const char* LAUNCHER_INVALID_ERROR = "Selected MPI launcher is not an executable file";
+    constexpr const char* PROCESS_COUNT_ERROR = "Process count must be at least 2";
+    constexpr const char* LAUNCHER_TOO_FEW_SLOTS_ERROR = "The MPI launcher reports fewer than two slots, so a parallel run cannot start";
 
-    // trim the surrounding whitespace the field may carry
-    std::string trim(std::string_view value) {
-        // find the first byte that is not whitespace
-        const std::size_t first = value.find_first_not_of(" \t\r\n");
-        // an all-whitespace value trims to empty
-        if (first == std::string_view::npos)
-            return {};
-        // find the last byte that is not whitespace
-        const std::size_t last = value.find_last_not_of(" \t\r\n");
-        // copy the trimmed span into an owning string
-        return std::string(value.substr(first, last - first + 1));
+    // hand out the message one form rejection reports to the user
+    const char* rejection_message(const ParallelFormRejection rejection) {
+        // map every rejection to its user-facing message
+        switch (rejection) {
+        case ParallelFormRejection::XyceMissing:
+            return REQUIRED_ERROR;
+        case ParallelFormRejection::XyceInvalid:
+            return INVALID_ERROR;
+        case ParallelFormRejection::LauncherMissing:
+            return LAUNCHER_REQUIRED_ERROR;
+        case ParallelFormRejection::LauncherInvalid:
+            return LAUNCHER_INVALID_ERROR;
+        case ParallelFormRejection::ProcessCountTooLow:
+            return PROCESS_COUNT_ERROR;
+        case ParallelFormRejection::LauncherTooFewSlots:
+            return LAUNCHER_TOO_FEW_SLOTS_ERROR;
+        case ParallelFormRejection::None:
+            return nullptr;
+        }
+        return nullptr;
     }
 } // namespace
 
@@ -32,26 +46,29 @@ void studio::PluginConfigPresenter::show(PluginConfigDialogView& view, const Plu
     // remember the surface and the result destination for the dialog lifetime
     m_view = &view;
     m_on_saved = std::move(on_saved);
-    // open the dialog seeded with the current configuration
-    view.show(current.xyce_executable_path(), *this);
+    // seed the dialog from the current configuration
+    PluginConfigDialogSeed seed;
+    seed.xyce_path = current.xyce_executable_path();
+    seed.parallel_enabled = current.parallel_enabled();
+    seed.launcher_path = current.mpi_launcher_path().empty() ? discover_mpi_launcher() : current.mpi_launcher_path();
+    seed.process_count = static_cast<int>(current.process_count());
+    seed.launcher_arguments = current.mpi_launcher_arguments();
+    // open the dialog with the seeded values
+    view.show(seed, *this);
 }
 
-void studio::PluginConfigPresenter::on_accept(std::string path) {
+void studio::PluginConfigPresenter::on_accept(const PluginConfigDialogForm& form) {
     // an accept without an open dialog is stale
     if (m_view == nullptr)
         return;
-    // trim the path the field carries
-    const std::string trimmed = trim(path);
-    // require a non-empty path so the plugin can launch Xyce
-    if (trimmed.empty()) {
-        m_view->show_error(REQUIRED_ERROR);
-        return;
-    }
-    // build the candidate configuration from the trimmed path
-    const PluginConfig candidate(trimmed);
-    // reject path values that are not executable files
-    if (!candidate.is_xyce_executable_valid()) {
-        m_view->show_error(INVALID_ERROR);
+    // the configuration the submitted form describes
+    PluginConfig candidate;
+    // validate the form and build the configuration it asks for
+    const ParallelFormRejection rejection = build_form_config(form.xyce_path, form.parallel_enabled, form.parallel_capable, form.launcher_path, form.process_count, form.slots_known, form.available_slots, form.launcher_arguments, candidate);
+    // reject a form that does not describe a usable configuration
+    if (rejection != ParallelFormRejection::None) {
+        // show the message the rejection names
+        m_view->show_error(rejection_message(rejection));
         return;
     }
     // persist the validated configuration before delivering it

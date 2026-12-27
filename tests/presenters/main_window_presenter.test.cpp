@@ -1,5 +1,6 @@
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -75,10 +76,26 @@ namespace
 
         [[nodiscard]] std::size_t output_line_count() const override { return output_lines.size(); }
 
-        void start_simulation_process(const std::string& program, const std::filesystem::path& netlist_path, const std::filesystem::path& working_directory) override {
+        void probe_xyce_parallel_capability(std::string xyce_executable_path, std::function<void(bool)> callback) override {
+            probe_count++;
+            probe_path = std::move(xyce_executable_path);
+            // a deferred double keeps the callback for the test to complete
+            if (defer_capability_probe) {
+                pending_capability_callback = std::move(callback);
+                return;
+            }
+            // report the scripted classification synchronously like an immediate probe answer
+            if (callback)
+                callback(parallel_capability);
+        }
+
+        void start_simulation_process(const std::vector<std::string>& argv, const std::filesystem::path& working_directory) override {
             start_count++;
-            start_program = program;
-            start_netlist_path = netlist_path;
+            start_argv = argv;
+            // the program is the first argument of the command
+            start_program = argv.empty() ? std::string{} : argv.front();
+            // the netlist is the final argument of the command
+            start_netlist_path = argv.empty() ? std::filesystem::path{} : std::filesystem::path(argv.back());
             start_working_directory = working_directory;
         }
 
@@ -122,9 +139,17 @@ namespace
         std::vector<std::pair<std::string, LogSeverity>> output_lines;
         int clear_count = 0;
 
+        // the capability probe the presenter requested
+        int probe_count = 0;
+        std::string probe_path;
+        bool parallel_capability = true;
+        bool defer_capability_probe = false;
+        std::function<void(bool)> pending_capability_callback;
+
         // the simulation process launches and cancels the presenter requested
         int start_count = 0;
         int cancel_count = 0;
+        std::vector<std::string> start_argv;
         std::string start_program;
         std::filesystem::path start_netlist_path;
         std::filesystem::path start_working_directory;
@@ -1817,4 +1842,271 @@ TEST(StudioMainWindowPresenterChecks, a_cancelled_dialog_drops_the_pending_run) 
     presenter.on_simulation_parameters_accepted(SimulationConfig::from_xyce_directives({".TRAN 1m 10m"}));
     // assert: the cancellation dropped the run the accept did not resume
     EXPECT_EQ(view.start_count, 0);
+}
+
+TEST(StudioMainWindowPresenterChecks, run_with_parallel_config_launches_the_mpi_launcher) {
+    // arrange
+    const ScratchDirectory scratch(std::filesystem::temp_directory_path() / "xyce-studio-tests" / "mw-run-parallel");
+#if defined(_WIN32)
+    const std::filesystem::path fake_exe = std::filesystem::absolute(std::filesystem::path(testing::internal::GetArgvs()[0]).parent_path() / "fake-xyce.exe");
+#else
+    const std::filesystem::path fake_exe = std::filesystem::absolute(std::filesystem::path(testing::internal::GetArgvs()[0]).parent_path() / "fake-xyce");
+#endif
+    const std::filesystem::path netlist = scratch.path() / "tran.cir";
+    {
+        std::ofstream file(netlist);
+        file << "* tran\n.tran 1m 10m\n.END\n";
+    }
+    PluginConfig config(fake_exe.string());
+    config.set_parallel_enabled(true);
+    config.set_mpi_launcher_path(fake_exe.string());
+    config.set_process_count(4);
+    FakeView view;
+    studio::MainWindowPresenter presenter(view, config);
+    presenter.on_open_file(netlist);
+    // act
+    presenter.on_run_clicked();
+    // assert
+    EXPECT_EQ(view.probe_count, 1);
+    ASSERT_EQ(view.start_count, 1);
+    ASSERT_EQ(view.start_argv.size(), 5u);
+    EXPECT_EQ(view.start_argv[0], fake_exe.string());
+    EXPECT_EQ(view.start_argv[1], "-np");
+    EXPECT_EQ(view.start_argv[2], "4");
+    EXPECT_EQ(view.start_argv[3], fake_exe.string());
+    EXPECT_EQ(view.start_argv[4], view.start_netlist_path.string());
+    EXPECT_EQ(view.start_working_directory, scratch.path());
+}
+
+TEST(StudioMainWindowPresenterChecks, run_with_parallel_config_inserts_the_launcher_arguments) {
+    // arrange
+    const ScratchDirectory scratch(std::filesystem::temp_directory_path() / "xyce-studio-tests" / "mw-run-parallel-args");
+#if defined(_WIN32)
+    const std::filesystem::path fake_exe = std::filesystem::absolute(std::filesystem::path(testing::internal::GetArgvs()[0]).parent_path() / "fake-xyce.exe");
+#else
+    const std::filesystem::path fake_exe = std::filesystem::absolute(std::filesystem::path(testing::internal::GetArgvs()[0]).parent_path() / "fake-xyce");
+#endif
+    const std::filesystem::path netlist = scratch.path() / "tran.cir";
+    {
+        std::ofstream file(netlist);
+        file << "* tran\n.tran 1m 10m\n.END\n";
+    }
+    PluginConfig config(fake_exe.string());
+    config.set_parallel_enabled(true);
+    config.set_mpi_launcher_path(fake_exe.string());
+    config.set_process_count(2);
+    config.set_mpi_launcher_arguments("--oversubscribe  -x  FOO");
+    FakeView view;
+    studio::MainWindowPresenter presenter(view, config);
+    presenter.on_open_file(netlist);
+    // act
+    presenter.on_run_clicked();
+    // assert
+    EXPECT_EQ(view.probe_count, 1);
+    ASSERT_EQ(view.start_count, 1);
+    ASSERT_EQ(view.start_argv.size(), 8u);
+    EXPECT_EQ(view.start_argv[0], fake_exe.string());
+    EXPECT_EQ(view.start_argv[1], "--oversubscribe");
+    EXPECT_EQ(view.start_argv[2], "-x");
+    EXPECT_EQ(view.start_argv[3], "FOO");
+    EXPECT_EQ(view.start_argv[4], "-np");
+    EXPECT_EQ(view.start_argv[5], "2");
+    EXPECT_EQ(view.start_argv[6], fake_exe.string());
+    EXPECT_EQ(view.start_argv[7], view.start_netlist_path.string());
+}
+
+TEST(StudioMainWindowPresenterChecks, run_with_serial_config_launches_xyce_directly) {
+    // arrange
+    const ScratchDirectory scratch(std::filesystem::temp_directory_path() / "xyce-studio-tests" / "mw-run-serial");
+    const std::filesystem::path fake_exe = scratch.path() / "Xyce";
+    {
+        std::ofstream file(fake_exe);
+        file << "#!/bin/sh\nexit 0\n";
+    }
+    std::filesystem::permissions(fake_exe, std::filesystem::perms::owner_all);
+    const std::filesystem::path netlist = scratch.path() / "tran.cir";
+    {
+        std::ofstream file(netlist);
+        file << "* tran\n.tran 1m 10m\n.END\n";
+    }
+    PluginConfig config(fake_exe.string());
+    config.set_mpi_launcher_path(fake_exe.string());
+    config.set_process_count(4);
+    FakeView view;
+    studio::MainWindowPresenter presenter(view, config);
+    presenter.on_open_file(netlist);
+    // act
+    presenter.on_run_clicked();
+    // assert
+    ASSERT_EQ(view.start_count, 1);
+    ASSERT_EQ(view.start_argv.size(), 2u);
+    EXPECT_EQ(view.start_argv[0], fake_exe.string());
+    EXPECT_EQ(view.start_argv[1], view.start_netlist_path.string());
+}
+
+TEST(StudioMainWindowPresenterChecks, run_refuses_a_parallel_configuration_with_an_invalid_launcher) {
+    // arrange
+    const ScratchDirectory scratch(std::filesystem::temp_directory_path() / "xyce-studio-tests" / "mw-run-parallel-invalid");
+    const std::filesystem::path fake_exe = scratch.path() / "Xyce";
+    {
+        std::ofstream file(fake_exe);
+        file << "#!/bin/sh\nexit 0\n";
+    }
+    std::filesystem::permissions(fake_exe, std::filesystem::perms::owner_all);
+    const std::filesystem::path netlist = scratch.path() / "tran.cir";
+    {
+        std::ofstream file(netlist);
+        file << "* tran\n.tran 1m 10m\n.END\n";
+    }
+    PluginConfig config(fake_exe.string());
+    config.set_parallel_enabled(true);
+    config.set_mpi_launcher_path("/nonexistent/path/to/mpirun");
+    config.set_process_count(4);
+    FakeView view;
+    studio::MainWindowPresenter presenter(view, config);
+    presenter.on_open_file(netlist);
+    view.statuses.clear();
+    // act
+    presenter.on_run_clicked();
+    // assert
+    EXPECT_EQ(view.start_count, 0);
+    EXPECT_EQ(view.statuses.back(), "Parallel execution is enabled but the MPI launcher configuration is invalid");
+}
+
+TEST(StudioMainWindowPresenterChecks, run_refuses_a_parallel_configuration_with_a_single_process) {
+    // arrange
+    const ScratchDirectory scratch(std::filesystem::temp_directory_path() / "xyce-studio-tests" / "mw-run-parallel-floor");
+    const std::filesystem::path fake_exe = scratch.path() / "Xyce";
+    {
+        std::ofstream file(fake_exe);
+        file << "#!/bin/sh\nexit 0\n";
+    }
+    std::filesystem::permissions(fake_exe, std::filesystem::perms::owner_all);
+    const std::filesystem::path netlist = scratch.path() / "tran.cir";
+    {
+        std::ofstream file(netlist);
+        file << "* tran\n.tran 1m 10m\n.END\n";
+    }
+    PluginConfig config(fake_exe.string());
+    config.set_parallel_enabled(true);
+    config.set_mpi_launcher_path(fake_exe.string());
+    config.set_process_count(1);
+    FakeView view;
+    studio::MainWindowPresenter presenter(view, config);
+    presenter.on_open_file(netlist);
+    view.statuses.clear();
+    // act
+    presenter.on_run_clicked();
+    // assert
+    EXPECT_EQ(view.start_count, 0);
+    EXPECT_EQ(view.statuses.back(), "Parallel execution is enabled but the MPI launcher configuration is invalid");
+}
+
+TEST(StudioMainWindowPresenterChecks, run_refuses_a_parallel_configuration_when_the_binary_reports_no_mpi_support) {
+    // arrange
+    const ScratchDirectory scratch(std::filesystem::temp_directory_path() / "xyce-studio-tests" / "mw-run-parallel-serial-binary");
+    const std::filesystem::path fake_exe = scratch.path() / "Xyce";
+    {
+        std::ofstream file(fake_exe);
+        file << "#!/bin/sh\nexit 0\n";
+    }
+    std::filesystem::permissions(fake_exe, std::filesystem::perms::owner_all);
+    const std::filesystem::path netlist = scratch.path() / "tran.cir";
+    {
+        std::ofstream file(netlist);
+        file << "* tran\n.tran 1m 10m\n.END\n";
+    }
+    PluginConfig config(fake_exe.string());
+    config.set_parallel_enabled(true);
+    config.set_mpi_launcher_path(fake_exe.string());
+    config.set_process_count(4);
+    FakeView view;
+    view.parallel_capability = false;
+    studio::MainWindowPresenter presenter(view, config);
+    presenter.on_open_file(netlist);
+    view.statuses.clear();
+    // act
+    presenter.on_run_clicked();
+    // assert
+    EXPECT_EQ(view.probe_count, 1);
+    EXPECT_EQ(view.probe_path, fake_exe.string());
+    EXPECT_EQ(view.start_count, 0);
+    EXPECT_EQ(view.statuses.back(), "Configured Xyce executable does not report MPI support");
+}
+
+TEST(StudioMainWindowPresenterChecks, run_with_parallel_config_waits_for_the_capability_probe) {
+    // arrange
+    const ScratchDirectory scratch(std::filesystem::temp_directory_path() / "xyce-studio-tests" / "mw-run-parallel-pending");
+    const std::filesystem::path fake_exe = scratch.path() / "Xyce";
+    {
+        std::ofstream file(fake_exe);
+        file << "#!/bin/sh\nexit 0\n";
+    }
+    std::filesystem::permissions(fake_exe, std::filesystem::perms::owner_all);
+    const std::filesystem::path netlist = scratch.path() / "tran.cir";
+    {
+        std::ofstream file(netlist);
+        file << "* tran\n.tran 1m 10m\n.END\n";
+    }
+    PluginConfig config(fake_exe.string());
+    config.set_parallel_enabled(true);
+    config.set_mpi_launcher_path(fake_exe.string());
+    config.set_process_count(4);
+    FakeView view;
+    view.defer_capability_probe = true;
+    studio::MainWindowPresenter presenter(view, config);
+    presenter.on_open_file(netlist);
+    view.statuses.clear();
+    // act: the first run click starts the probe and queues the launch
+    presenter.on_run_clicked();
+    // assert: the status names the pending probe and nothing launched yet
+    EXPECT_EQ(view.probe_count, 1);
+    EXPECT_EQ(view.start_count, 0);
+    EXPECT_EQ(view.statuses.back(), "Checking Xyce MPI support...");
+    ASSERT_TRUE(view.pending_capability_callback);
+    // act: a second run click while pending is ignored
+    presenter.on_run_clicked();
+    // assert: no second probe or launch was queued
+    EXPECT_EQ(view.probe_count, 1);
+    EXPECT_EQ(view.start_count, 0);
+    // act: the deferred probe reports MPI support
+    auto callback = std::move(view.pending_capability_callback);
+    view.pending_capability_callback = nullptr;
+    callback(true);
+    // assert: the launch proceeds only after the probe settles
+    EXPECT_EQ(view.start_count, 1);
+    EXPECT_EQ(view.statuses.back(), "");
+}
+
+TEST(StudioMainWindowPresenterChecks, run_with_parallel_config_refuses_when_the_deferred_probe_fails) {
+    // arrange
+    const ScratchDirectory scratch(std::filesystem::temp_directory_path() / "xyce-studio-tests" / "mw-run-parallel-pending-fail");
+    const std::filesystem::path fake_exe = scratch.path() / "Xyce";
+    {
+        std::ofstream file(fake_exe);
+        file << "#!/bin/sh\nexit 0\n";
+    }
+    std::filesystem::permissions(fake_exe, std::filesystem::perms::owner_all);
+    const std::filesystem::path netlist = scratch.path() / "tran.cir";
+    {
+        std::ofstream file(netlist);
+        file << "* tran\n.tran 1m 10m\n.END\n";
+    }
+    PluginConfig config(fake_exe.string());
+    config.set_parallel_enabled(true);
+    config.set_mpi_launcher_path(fake_exe.string());
+    config.set_process_count(4);
+    FakeView view;
+    view.defer_capability_probe = true;
+    studio::MainWindowPresenter presenter(view, config);
+    presenter.on_open_file(netlist);
+    view.statuses.clear();
+    // act
+    presenter.on_run_clicked();
+    auto callback = std::move(view.pending_capability_callback);
+    view.pending_capability_callback = nullptr;
+    callback(false);
+    // assert
+    EXPECT_EQ(view.start_count, 0);
+    EXPECT_EQ(view.statuses.back(), "Configured Xyce executable does not report MPI support");
 }

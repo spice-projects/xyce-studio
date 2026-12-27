@@ -373,6 +373,9 @@ void studio::MainWindowPresenter::on_run_clicked() {
 }
 
 void studio::MainWindowPresenter::run_simulation() {
+    // ignore a repeated run click while the capability probe is pending
+    if (m_parallel_capability_pending)
+        return;
     // validate the plugin configuration before launching
     if (!m_plugin_config.is_xyce_executable_valid()) {
         // update the statusbar with an error
@@ -380,6 +383,40 @@ void studio::MainWindowPresenter::run_simulation() {
         // exit
         return;
     }
+    // a parallel run needs a launcher that can actually start several processes
+    if (!m_plugin_config.is_parallel_configuration_valid()) {
+        // update the statusbar with an error
+        m_view->set_status_text("Parallel execution is enabled but the MPI launcher configuration is invalid");
+        // exit
+        return;
+    }
+    // a parallel run probes the binary off the ui thread before launching
+    if (m_plugin_config.parallel_enabled()) {
+        // mark the probe pending and show what the run is waiting for
+        m_parallel_capability_pending = true;
+        m_view->set_status_text("Checking Xyce MPI support...");
+        // ask the view to classify the binary and resume on the ui thread
+        m_view->probe_xyce_parallel_capability(m_plugin_config.xyce_executable_path(), [this](const bool capable) {
+            // the probe settled
+            m_parallel_capability_pending = false;
+            // refuse a binary that does not report MPI support
+            if (!capable) {
+                // update the statusbar with an error
+                m_view->set_status_text("Configured Xyce executable does not report MPI support");
+                // exit
+                return;
+            }
+            // launch over the verified parallel binary
+            start_simulation_run();
+        });
+        // the continuation launches the run
+        return;
+    }
+    // serial runs launch immediately
+    start_simulation_run();
+}
+
+void studio::MainWindowPresenter::start_simulation_run() {
     // load the source, reporting a failed export instead of ending the process
     const auto loaded = load_netlist_or_report(*m_netlist_source, *m_view, "Schematic netlist export failed");
     // a failed export refuses the run without launching
@@ -415,10 +452,17 @@ void studio::MainWindowPresenter::run_simulation() {
     if (std::holds_alternative<std::monostate>(m_run_config.analysis)) {
         // the run resumes once the dialog accepts an analysis
         m_run_pending = true;
+        // clear the launch status while the parameters dialog is open
+        m_view->set_status_text("");
         // the shell opens the parameters dialog over the configuration the netlist describes
-        if (m_on_run_needs_configuration)
+        if (m_on_run_needs_configuration) {
             m_on_run_needs_configuration();
-        // the launch waits for the accepted analysis
+            // the launch waits for the accepted analysis
+            return;
+        }
+        // a shell without a dialog cannot resume the pending run
+        m_run_pending = false;
+        // exit
         return;
     }
     // create the private directory every output of this run writes into
@@ -466,13 +510,48 @@ void studio::MainWindowPresenter::run_simulation() {
     if (m_run_started_handler)
         m_run_started_handler();
     // launch the simulation through the view, which wires the runner
-    m_view->start_simulation_process(m_plugin_config.xyce_executable_path(), temp_path, working_directory);
+    m_view->start_simulation_process(build_simulation_argv(temp_path), working_directory);
     // refresh toolbar/menu states
     refresh_action_states();
     // reveal the run indicator from the first line the parser sees
     publish_simulation_progress();
     // clear the statusbar message, the output panel already reports the run
     m_view->set_status_text("");
+}
+
+std::vector<std::string> studio::MainWindowPresenter::build_simulation_argv(const std::filesystem::path& netlist_path) const {
+    // a serial run invokes the configured Xyce binary directly
+    if (!m_plugin_config.parallel_enabled()) {
+        // log the resolved command line
+        spdlog::info("Xyce simulation command: {} {}", m_plugin_config.xyce_executable_path(), netlist_path.string());
+        return {m_plugin_config.xyce_executable_path(), netlist_path.string()};
+    }
+    // the command being assembled for a parallel run
+    std::vector<std::string> argv;
+    // the launcher wraps the simulator, so it has to come first
+    argv.push_back(m_plugin_config.mpi_launcher_path());
+    // the launcher options the user typed, tokenized on whitespace
+    for (const auto& argument : tokenize_owned(m_plugin_config.mpi_launcher_arguments()))
+        argv.push_back(argument);
+    // the launcher starts this many copies of the simulator
+    argv.push_back("-np");
+    // the process count the configuration carries
+    argv.push_back(std::to_string(m_plugin_config.process_count()));
+    // the parallel-capable Xyce binary every one of those copies runs
+    argv.push_back(m_plugin_config.xyce_executable_path());
+    // the netlist is always the final argument
+    argv.push_back(netlist_path.string());
+    // join the command so the log records one readable line
+    std::string joined;
+    for (const auto& argument : argv) {
+        // separate the arguments with a space
+        if (!joined.empty())
+            joined += " ";
+        joined += argument;
+    }
+    // log the resolved command line
+    spdlog::info("Parallel Xyce simulation command: {}", joined);
+    return argv;
 }
 
 void studio::MainWindowPresenter::on_output_close() {
@@ -725,7 +804,11 @@ void studio::MainWindowPresenter::on_simulation_parameters_accepted(const Simula
     }
 }
 
-void studio::MainWindowPresenter::on_simulation_parameters_cancelled() { m_run_pending = false; }
+void studio::MainWindowPresenter::on_simulation_parameters_cancelled() {
+    m_run_pending = false;
+    // clear any launch status left behind when the dialog opened
+    m_view->set_status_text("");
+}
 
 const OptionParameters& studio::MainWindowPresenter::prepare_options() {
     // parse the netlist the way the parameters dialog does, so the accepted options keep the analysis

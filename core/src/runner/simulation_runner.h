@@ -4,11 +4,9 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
-// platform-neutral Xyce simulation runner. The child process is spawned with stdout
-// and stderr captured on dedicated reader threads, and the callbacks are
-// dispatched via a configurable dispatcher (e.g. Slint event loop) so the presenter
-// can update the UI without extra synchronization.
+// platform-neutral Xyce simulation runner with captured streams and a configurable dispatcher
 class SimulationRunner
 {
 public:
@@ -29,12 +27,8 @@ public:
 
     void set_dispatcher(MainThreadDispatcher dispatcher);
 
-    // launch the program with the netlist path as its only argument; the
-    // working directory becomes the child's current directory so Xyce writes
-    // its output files next to the temporary netlist. Output lines and the
-    // process end are delivered through the registered callbacks on the slint
-    // event loop thread.
-    void start(const std::string& program, const std::filesystem::path& netlist_path, const std::filesystem::path& working_directory);
+    // launch the argv command whose final element is the netlist, running the child in the given working directory
+    void start(const std::vector<std::string>& argv, const std::filesystem::path& working_directory);
 
     // request a graceful shutdown of the running child process
     void cancel();
