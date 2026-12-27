@@ -1,8 +1,8 @@
 # Jupyter notebooks
 
-Xyce Studio can publish its loaded datasets to Python and Jupyter through a read-only live bridge. The bridge reaches data that has no file on disk: in-memory FFT tabs, evaluated expressions, private run directories and the active chart selection.
+Xyce Studio publishes its loaded datasets to Python and Jupyter through its live loopback bridge. The bridge reaches data that has no file on disk: in-memory FFT tabs, evaluated expressions, private run directories and the active chart selection. It also powers the KiCad probe actions through dataset measurement and chart commands.
 
-This page covers the Live Python Phase 1 client. Headless bindings (issue #316), the JupyterLab extension (issue #318) and write-back (issue #317) are separate phases.
+This page covers the live Python client. Headless bindings (issue #316), the JupyterLab extension (issue #318) and chart write-back (issue #317) are separate phases.
 
 ## Install the client
 
@@ -76,7 +76,12 @@ The magic binds the loaded dataset to `xyce` and prints a one-line summary. With
 - Complex AC, touchstone and `.FOUR` data.
 - `.STEP` runs, with one slice per step even when the steps carry different point counts.
 
-The bridge is read-only in this phase. Expression evaluation (`L3`) and writing Python-computed arrays back into a chart (`L4`) are tracked in issue #317.
+The dataset routes are read-only. The same bridge exposes `measure` (RMS value query) and `plot` (new-chart command) used by the KiCad probe actions. General expression evaluation (`L3`) and writing Python-computed arrays back into a chart (`L4`) are tracked in issue #317.
+
+```python
+rms = xyce_studio.measure("V(1)")
+chart = xyce_studio.plot(["V(1) * 2"])
+```
 
 ## Discovery and security
 
@@ -109,6 +114,6 @@ The protocol is documented in [the live bridge protocol](../development/ipc-prot
 ## Limitations
 
 - The app must be running. For headless parsing, see the native bindings phase in issue #316.
-- The bridge is read-only. A notebook cannot evaluate a new SPICE expression or push data back yet; see issue #317.
+- Dataset endpoints are read-only; `measure` and `plot` expose the initial probe operations. A notebook cannot push Python-computed arrays back into a chart yet; see issue #317.
 - Very large arrays are transferred in 8 MiB chunks; the first array request materializes the dataset on the UI thread.
 - The JupyterLab sidebar and visible-cell insertion are part of the JupyterLab extension phase in issue #318.

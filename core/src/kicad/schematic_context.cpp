@@ -1,5 +1,10 @@
 #include "schematic_context.h"
 
+bool kicad_supports_schematic_api(const kiapi::common::types::KiCadVersion& version) {
+    // KiCad 11 and the 10.99 nightly series expose the schematic API
+    return version.major() >= 11 || (version.major() == 10 && version.minor() >= 99);
+}
+
 std::string SchematicContext::document_title() const {
     // the root schematic shares the project name
     if (project_name.empty())

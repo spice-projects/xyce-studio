@@ -55,7 +55,14 @@ The IPython magic binds the result to `xyce`:
 - `.STEP` metadata and ragged per-step views.
 - Chart selection and `.FOUR` result tables.
 
-The bridge is read-only in this phase. Expression evaluation and write-back live in the L3/L4 follow-up.
+The dataset routes are read-only. The bridge also exposes the `measure` and `plot` operations used by the KiCad probe actions:
+
+```python
+rms = xyce_studio.measure("V(1)")
+chart = xyce_studio.plot(["V(1) * 2"])
+```
+
+General expression evaluation and chart write-back live in the L3/L4 follow-up.
 
 ## Discovery and security
 
