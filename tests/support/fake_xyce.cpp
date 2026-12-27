@@ -1,3 +1,4 @@
+#include <cctype>
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
@@ -90,8 +91,98 @@ int main(int argc, char** argv) {
     // a launch without a netlist cannot emulate a run
     if (argc < 2)
         return 1;
-    // the netlist path names the directory the table is written to
-    const std::filesystem::path netlist(argv[1]);
+    // the first argument may select a probe mode before a simulation run
+    const std::string first(argv[1]);
+    // answer the Xyce capability query with the configured build classification
+    if (first == "-capabilities") {
+        // the classified build kind the scenario asked for
+        std::optional<std::string> mode = environment("XYCE_FAKE_CAPABILITIES");
+        // an executable name carrying a build kind selects it when the environment names none
+        if (!mode.has_value() || mode->empty()) {
+            // the filename the process was launched under
+            const std::string executable_name = std::filesystem::path(argv[0]).filename().string();
+            // a parallel copy reports MPI support
+            if (executable_name.find("parallel") != std::string::npos)
+                mode = "parallel";
+            // every other unnamed copy reports a serial build
+            else
+                mode = "serial";
+        }
+        // the delay the scenario can add to prove the probe runs off the ui thread
+        const int probe_delay = environment_int("XYCE_FAKE_PROBE_SLEEP_MS", 0);
+        // sleep before answering when the scenario asked for a slow probe
+        if (probe_delay > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(probe_delay));
+        // a failing probe reports a non-zero exit without a banner
+        if (*mode == "fail")
+            return 1;
+        // a parallel build reports the first-line marker the studio classifies
+        if (*mode == "parallel")
+            std::cout << "Parallel with MPI\nVerilog-A derived (ADMS) models\n";
+        // every other configuration reports a serial build
+        else
+            std::cout << "Serial\nVerilog-A derived (ADMS) models\n";
+        return 0;
+    }
+    // answer the launcher version probe with the configured banner
+    if (first == "--version") {
+        // the banner the scenario configured, or the Open MPI default
+        const std::string version = environment("XYCE_FAKE_LAUNCHER_VERSION").value_or("mpirun (Open MPI) 5.0.11");
+        std::cout << version << "\n";
+        return 0;
+    }
+    // answer the launcher job-map probe with the configured slot count on stderr
+    if (first == "--display") {
+        // the delay the scenario can add to observe the pending launcher probe
+        const int probe_delay = environment_int("XYCE_FAKE_SLOT_PROBE_SLEEP_MS", environment_int("XYCE_FAKE_PROBE_SLEEP_MS", 0));
+        // sleep before answering when the scenario asked for a slow probe
+        if (probe_delay > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(probe_delay));
+        // the slot count the scenario configured or the executable name selected
+        int slots = environment_int("XYCE_FAKE_SLOTS", -1);
+        // a name carrying slots<N> selects the slot count when the environment names none
+        if (slots < 0) {
+            // the Xyce binary the launcher was asked to run
+            const std::string target = argc >= 2 ? std::filesystem::path(argv[argc - 2]).filename().string() : std::string();
+            // locate the slots marker in the binary name
+            const auto marker = target.find("slots");
+            // parse the digits after the marker
+            if (marker != std::string::npos) {
+                // the offset of the first digit after the marker
+                size_t position = marker + 5;
+                // parse the slot number when one is present
+                if (position < target.size() && std::isdigit(static_cast<unsigned char>(target[position]))) {
+                    // the parsed slot count
+                    slots = 0;
+                    // consume every digit of the count
+                    while (position < target.size() && std::isdigit(static_cast<unsigned char>(target[position]))) {
+                        // append the next digit
+                        slots = slots * 10 + (target[position] - '0');
+                        // advance to the next character
+                        position++;
+                    }
+                }
+            }
+        }
+        // an unnamed copy defaults to six slots like the verified machine
+        if (slots < 0)
+            slots = 6;
+        std::cerr << "Data for JOB fake@1 offset 0 Total slots allocated " << slots << "\n";
+        return 0;
+    }
+    // a launcher invocation ends with the netlist, so the last argument names the run directory
+    const std::filesystem::path netlist(argv[argc - 1]);
+    // echo the received arguments when a test wants to inspect the command line
+    if (const std::optional<std::string> echo_args = environment("XYCE_FAKE_ECHO_ARGS"); echo_args.has_value() && !echo_args->empty()) {
+        for (int index = 1; index < argc; ++index)
+            std::cout << "arg:" << argv[index] << "\n";
+    }
+    // echo the working directory when a test wants to inspect the child cwd
+    if (const std::optional<std::string> echo_cwd = environment("XYCE_FAKE_CWD"); echo_cwd.has_value() && !echo_cwd->empty())
+        std::cout << std::filesystem::current_path().string() << "\n";
+    // report the diagnostic stream text before the normal output when configured
+    if (const std::optional<std::string> stderr_text = environment("XYCE_FAKE_STDERR"); stderr_text.has_value())
+        std::cerr << expand_lines(*stderr_text) << std::flush;
     // the echo mode reports the netlist the application compressed into the run
     if (const std::optional<std::string> echo = environment("XYCE_FAKE_ECHO_NETLIST"); echo.has_value() && !echo->empty())
         std::cout << read_netlist(netlist) << std::flush;

@@ -108,6 +108,12 @@ namespace studio
         // start a simulation run over the current netlist content
         void run_simulation();
 
+        // launch the simulation once the parallel capability check passed
+        void start_simulation_run();
+
+        // build the command line for a netlist run, adding the MPI launcher when parallel is enabled
+        [[nodiscard]] std::vector<std::string> build_simulation_argv(const std::filesystem::path& netlist_path) const;
+
         // copy one produced .PRINT file to the destination the original directive named
         bool copy_output_to_destination(const PrintOutputCopy& copy) const;
 
@@ -201,6 +207,9 @@ namespace studio
 
         // whether a simulation process is live
         bool m_simulation_running = false;
+
+        // whether the launch-time capability probe is still pending
+        bool m_parallel_capability_pending = false;
 
         // whether the run already surfaced the output panel for a diagnostic
         bool m_output_revealed = false;

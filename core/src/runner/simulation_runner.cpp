@@ -3,9 +3,11 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include <spdlog/spdlog.h>
 
+#include "core/executable_probe.h"
 #include "runner/simulation_runner.h"
 
 #if defined(_WIN32)
@@ -19,9 +21,7 @@
 
 namespace
 {
-    // poll-free stream reading shared by the platform readers: read until EOF,
-    // emitting complete lines through the callback; any trailing partial line
-    // without a newline is flushed at the end
+    // read a stream until EOF, emitting complete lines and flushing a trailing partial line
     template <typename Source>
     void read_lines(Source&& source, SimulationRunner::LineCallback callback, SimulationRunner::MainThreadDispatcher dispatcher) {
         // read buffer
@@ -112,7 +112,7 @@ struct SimulationRunner::Impl
         stop_and_wait();
     }
 
-    void start(const std::string& program, const std::filesystem::path& netlist_path, const std::filesystem::path& cwd) {
+    void start(const std::vector<std::string>& argv, const std::filesystem::path& cwd) {
         // reject a duplicate start
         if (running.load()) {
             spdlog::warn("SimulationRunner::start called while already running");
@@ -121,14 +121,20 @@ struct SimulationRunner::Impl
         // reap a previous finished run before reusing the runner
         if (monitor.joinable() || reader_out.joinable() || reader_err.joinable() || kill_timer.joinable())
             stop_and_wait();
-        // store the run paths
+        // reject a command with no program to execute
+        if (argv.empty()) {
+            spdlog::error("SimulationRunner::start called with an empty command");
+            finish_launch_failure();
+            return;
+        }
+        // store the run paths, the netlist is always the final argument of the command
         working_directory = cwd;
-        netlist_file_path = netlist_path;
+        netlist_file_path = argv.back();
         // reset the run state
         exit_code = -1;
         canceled = false;
         // spawn the child with captured stdout and stderr
-        spawn_child(program, netlist_path, cwd);
+        spawn_child(argv, cwd);
     }
 
     void cancel() {
@@ -202,7 +208,7 @@ struct SimulationRunner::Impl
         // clear the unused child identifier
         child_pid = -1;
 #endif
-        // deliver the result via the dispatcher when a callback is registered; capture it by value so a queued event never outlives this Impl
+        // deliver the result through the dispatcher with the callback captured by value
         if (finished_callback && dispatcher) {
             dispatcher([callback = finished_callback]() {
                 if (callback)
@@ -212,7 +218,10 @@ struct SimulationRunner::Impl
     }
 
 #if defined(_WIN32)
-    void spawn_child(const std::string& program, const std::filesystem::path& netlist_path, const std::filesystem::path& cwd) {
+    void spawn_child(const std::vector<std::string>& argv, const std::filesystem::path& cwd) {
+        // the program being launched and the netlist it was handed
+        const std::string& program = argv.front();
+        const std::string& netlist_path = argv.back();
         // inheritable security attributes for the pipe write ends
         SECURITY_ATTRIBUTES security_attributes{};
         security_attributes.nLength = sizeof(security_attributes);
@@ -232,7 +241,7 @@ struct SimulationRunner::Impl
                 CloseHandle(err_read);
             if (err_write)
                 CloseHandle(err_write);
-            spdlog::error("SimulationRunner::start failed to create pipes: {} {}", program, netlist_path.string());
+            spdlog::error("SimulationRunner::start failed to create pipes: {} {}", program, netlist_path);
             finish_launch_failure();
             return;
         }
@@ -246,10 +255,17 @@ struct SimulationRunner::Impl
         startup_info.hStdOutput = out_write;
         startup_info.hStdError = err_write;
         startup_info.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-        // build the command line with both paths quoted
-        const std::wstring program_wide = std::filesystem::path(program).wstring();
-        const std::wstring netlist_wide = netlist_path.wstring();
-        std::wstring command = L"\"" + program_wide + L"\" \"" + netlist_wide + L"\"";
+        // build the command line with every argument quoted
+        std::wstring command;
+        for (const auto& argument : argv) {
+            // convert the argument to the wide form CreateProcessW expects
+            const std::wstring wide_argument = std::filesystem::path(argument).wstring();
+            // separate the quoted arguments with a space
+            if (!command.empty())
+                command += L" ";
+            // append the quoted argument
+            command += L"\"" + wide_argument + L"\"";
+        }
         const std::wstring cwd_wide = cwd.empty() ? std::wstring() : cwd.wstring();
         // launch the process without a console window
         PROCESS_INFORMATION process_info{};
@@ -259,7 +275,7 @@ struct SimulationRunner::Impl
             CloseHandle(out_write);
             CloseHandle(err_read);
             CloseHandle(err_write);
-            spdlog::error("SimulationRunner::start failed to launch: {} {}", program, netlist_path.string());
+            spdlog::error("SimulationRunner::start failed to launch: {} {}", program, netlist_path);
             finish_launch_failure();
             return;
         }
@@ -322,7 +338,12 @@ struct SimulationRunner::Impl
         spdlog::info("Xyce simulation finished (exit code {}, canceled {})", static_cast<int>(code), was_canceled);
     }
 #else
-    void spawn_child(const std::string& program, const std::filesystem::path& netlist_path, const std::filesystem::path& cwd) {
+    void spawn_child(const std::vector<std::string>& argv, const std::filesystem::path& cwd) {
+        // the program being launched and the netlist it was handed
+        const std::string& program = argv.front();
+        const std::string& netlist_path = argv.back();
+        // build the child argv before forking, so the child allocates nothing
+        const auto child_argv = build_exec_argv(argv);
         // create the stdout and stderr pipes
         int out_pipe[2] = {-1, -1};
         int err_pipe[2] = {-1, -1};
@@ -336,7 +357,7 @@ struct SimulationRunner::Impl
                 ::close(err_pipe[0]);
                 ::close(err_pipe[1]);
             }
-            spdlog::error("SimulationRunner::start failed to create pipes: {} {}", program, netlist_path.string());
+            spdlog::error("SimulationRunner::start failed to create pipes: {} {}", program, netlist_path);
             finish_launch_failure();
             return;
         }
@@ -348,7 +369,7 @@ struct SimulationRunner::Impl
             ::close(out_pipe[1]);
             ::close(err_pipe[0]);
             ::close(err_pipe[1]);
-            spdlog::error("SimulationRunner::start failed to fork: {} {}", program, netlist_path.string());
+            spdlog::error("SimulationRunner::start failed to fork: {} {}", program, netlist_path);
             finish_launch_failure();
             return;
         }
@@ -364,12 +385,8 @@ struct SimulationRunner::Impl
             ::close(out_pipe[1]);
             ::close(err_pipe[0]);
             ::close(err_pipe[1]);
-            // arguments: [program, netlist_path, nullptr]
-            const std::string prog = program;
-            const std::string net = netlist_path.string();
-            const char* argv[] = {prog.c_str(), net.c_str(), nullptr};
-            // execute the program, replacing the child image
-            ::execv(prog.c_str(), const_cast<char* const*>(argv));
+            // execute the program with every argument of the command, replacing the child image
+            ::execv(child_argv[0], const_cast<char* const*>(child_argv.data()));
             // exec failed, report the failure
             _exit(127);
         }
@@ -438,7 +455,7 @@ SimulationRunner::~SimulationRunner() = default;
 
 void SimulationRunner::set_dispatcher(MainThreadDispatcher dispatcher) { m_impl->dispatcher = std::move(dispatcher); }
 
-void SimulationRunner::start(const std::string& program, const std::filesystem::path& netlist_path, const std::filesystem::path& working_directory) { m_impl->start(program, netlist_path, working_directory); }
+void SimulationRunner::start(const std::vector<std::string>& argv, const std::filesystem::path& working_directory) { m_impl->start(argv, working_directory); }
 
 void SimulationRunner::cancel() { m_impl->cancel(); }
 

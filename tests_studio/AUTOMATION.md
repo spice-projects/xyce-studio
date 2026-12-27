@@ -59,6 +59,14 @@ path to `--xyce` and names the behavior through the child environment:
 | `XYCE_FAKE_OUTPUT_PATH` / `XYCE_FAKE_OUTPUT_TEXT` | extra output file, such as a touchstone |
 | `XYCE_FAKE_SLEEP_MS` | keep the run live for the given delay |
 | `XYCE_FAKE_EXIT_CODE` | outcome the run reports |
+| `XYCE_FAKE_CAPABILITIES` | answer to `-capabilities`: `parallel`, `serial` (default), or `fail`; when unset, a `parallel`/`serial` filename suffix selects it |
+| `XYCE_FAKE_SLOTS` | slot count reported to `--display map`; a `slots<N>` filename suffix selects it when unset, otherwise `6` |
+| `XYCE_FAKE_PROBE_SLEEP_MS` | delay capability and launcher slot probe answers to observe the pending state |
+| `XYCE_FAKE_SLOT_PROBE_SLEEP_MS` | delay only the launcher slot probe answer; falls back to `XYCE_FAKE_PROBE_SLEEP_MS` |
+| `XYCE_FAKE_LAUNCHER_VERSION` | version banner reported to `--version` |
+| `XYCE_FAKE_ECHO_ARGS` | print `arg:<argument>` for every argument the helper received |
+| `XYCE_FAKE_CWD` | print the process working directory |
+| `XYCE_FAKE_STDERR` | lines reported on standard error, separated by `\|` |
 
 The helper replaces the per-test shell scripts, so the scenarios run on Windows
 as well as macOS and Linux. A run that needs a live process uses
@@ -235,11 +243,64 @@ with TestSession(launch(args=["--xyce", sys.executable]), self.id()) as app:
 
 Semantic ids of the dialog (from `studio/src/views/plugin_config/plugin_config_dialog.ui`):
 `plugin_config_caption` (the passive "Xyce path:" label), `plugin_config_path`
-(text box), `plugin_config_browse`, `plugin_config_error` (validation message,
-absent until validation fails), `plugin_config_cancel`, `plugin_config_ok`.
+(text box), `plugin_config_browse`, `plugin_config_capabilities` (the always
+visible capability status line), `plugin_config_parallel_enabled` (the
+checkbox, absent while the binary is serial or the probe failed),
+`plugin_config_launcher_path`, `plugin_config_launcher_browse`,
+`plugin_config_launcher_version`, `plugin_config_process_count` (a
+`numeric_stepper` with `increment`/`decrement` actions and a `value`),
+`plugin_config_slots_hint`, `plugin_config_launcher_arguments`,
+`plugin_config_error` (validation message, absent until validation fails),
+`plugin_config_cancel`, `plugin_config_ok`.
 
 `sys.executable` is the portable stand-in for an executable path, which the
 dialog accepts on every platform.
+
+### Show and accept the parallel configuration (from `plugin_config_test.py`)
+
+The dialog probes `<xyce> -capabilities` when it opens. Seed `config.json`
+under `XDG_CONFIG_HOME` when a launcher path or persisted parallel state is
+needed, and use the portable fake helper for both the simulator and launcher:
+
+```python
+with tempfile.TemporaryDirectory() as config_root:
+    config_dir = Path(config_root) / "xyce-studio"
+    config_dir.mkdir(parents=True)
+    fake = os.environ["ALBOR_FAKE_XYCE"]
+    (config_dir / "config.json").write_text(json.dumps({"xyce_executable_path": fake, "mpi_launcher_path": fake, "process_count": 1}))
+    env = {"XDG_CONFIG_HOME": config_root, "XYCE_FAKE_CAPABILITIES": "parallel", "XYCE_FAKE_SLOTS": "6"}
+    with TestSession(launch(env=env), self.id()) as app:
+        app.get_by_id("main_plugin_settings").click()
+        capabilities = app.get_by_id("plugin_config_capabilities")
+        capabilities.wait_for_exists()
+        expect(capabilities).to_have_name("Parallel with MPI")
+        app.get_by_id("plugin_config_parallel_enabled").click("toggle")
+        stepper = app.get_by_id("plugin_config_process_count")
+        expect(stepper).to_have_value("6")          # defaulted to the reported slots
+        stepper.click("increment")
+        expect(stepper).to_have_value("7")
+```
+
+- `plugin_config_capabilities` reports `Detecting…` while a probe runs, then
+  `Parallel with MPI`, `Serial build — parallel execution unavailable`, or
+  `Capability probe failed` (also shown for an empty path). Editing the path
+  invalidates the previous classification and schedules a fresh probe.
+- The parallel toggle and rows are absent from the tree for a serial or
+  failed binary, and the launcher/process/argument rows appear only while the
+  checkbox is checked. Use `app.client().value("plugin_config_parallel_enabled")`
+  (`yes`/`no`) and `click("toggle")` on the checkbox; the stepper is driven
+  with `increment`/`decrement` or `semantic.set_value` and read with
+  `to_have_value`.
+- A persisted `parallel_enabled: true` with a serial probe is cleared on
+  accept, and an invalid launcher keeps the dialog open with
+  `plugin_config_error`.
+- A run through a seeded fake launcher passes the launcher arguments and
+  `-np <count>`; set `XYCE_FAKE_ECHO_ARGS=1` and assert the echoed arguments
+  in `output_log`. A parallel run probes the configured binary off the UI
+  thread before launching; a serial or failed probe reports
+  `Configured Xyce executable does not report MPI support` and starts nothing.
+- While the launcher slot probe is in flight, `plugin_config_ok` is disabled so
+  acceptance cannot skip the slot and process-count validation.
 
 ### Edit a text field and persist the value across launches (from `plugin_config_test.py`)
 

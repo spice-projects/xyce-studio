@@ -18,7 +18,7 @@ namespace studio
         // open the dialog seeded with the current configuration; a second call while it is open is ignored
         void show(PluginConfigDialogView& view, const PluginConfig& current, SavedHandler on_saved);
 
-        void on_accept(std::string path) override;
+        void on_accept(const PluginConfigDialogForm& form) override;
 
         void on_cancel() override;
 
