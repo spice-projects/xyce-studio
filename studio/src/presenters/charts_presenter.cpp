@@ -1703,7 +1703,7 @@ studio::LiveMeasureResult studio::ChartsPresenter::live_measure(const LiveMeasur
         return result;
     }
     // compute the RMS value over the selected data
-    const std::optional<double> value = std::visit([&manager, &request](auto& expression) { return compute_rms(expression, manager.abscissa(), request.step, request.from, request.to); }, *evaluated);
+    const std::optional<double> value = std::visit([&manager, &request](auto& signal) { return compute_rms(signal, manager.abscissa(), request.step, request.from, request.to); }, *evaluated);
     // reject an empty selected range
     if (!value.has_value()) {
         result.status = LiveMeasureResult::Status::Failed;

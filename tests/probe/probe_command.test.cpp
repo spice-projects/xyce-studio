@@ -355,8 +355,16 @@ TEST(ProbeCommandChecks, retries_a_stale_plot_and_reports_unknown_expressions) {
 TEST(ProbeCommandChecks, reports_missing_kicad_environment_and_stale_socket) {
     // arrange: clear the KiCad plugin variables and remember their prior values
 #ifdef _WIN32
-    const std::optional<std::string> prior_socket = std::getenv("KICAD_API_SOCKET") != nullptr ? std::optional<std::string>(std::getenv("KICAD_API_SOCKET")) : std::nullopt;
-    const std::optional<std::string> prior_token = std::getenv("KICAD_API_TOKEN") != nullptr ? std::optional<std::string>(std::getenv("KICAD_API_TOKEN")) : std::nullopt;
+    char* prior_socket_text = nullptr;
+    size_t prior_socket_size = 0;
+    _dupenv_s(&prior_socket_text, &prior_socket_size, "KICAD_API_SOCKET");
+    char* prior_token_text = nullptr;
+    size_t prior_token_size = 0;
+    _dupenv_s(&prior_token_text, &prior_token_size, "KICAD_API_TOKEN");
+    const std::optional<std::string> prior_socket = prior_socket_text != nullptr ? std::optional<std::string>(prior_socket_text) : std::nullopt;
+    const std::optional<std::string> prior_token = prior_token_text != nullptr ? std::optional<std::string>(prior_token_text) : std::nullopt;
+    std::free(prior_socket_text);
+    std::free(prior_token_text);
     _putenv_s("KICAD_API_SOCKET", "");
     _putenv_s("KICAD_API_TOKEN", "");
 #else
@@ -448,8 +456,16 @@ TEST(ProbeCommandChecks, rejects_kicad_10_before_issuing_schematic_commands) {
     ready.get_future().wait();
     // arrange: point the probe at the fake KiCad 10 server
 #ifdef _WIN32
-    const std::optional<std::string> prior_socket = std::getenv("KICAD_API_SOCKET") != nullptr ? std::optional<std::string>(std::getenv("KICAD_API_SOCKET")) : std::nullopt;
-    const std::optional<std::string> prior_token = std::getenv("KICAD_API_TOKEN") != nullptr ? std::optional<std::string>(std::getenv("KICAD_API_TOKEN")) : std::nullopt;
+    char* prior_socket_text = nullptr;
+    size_t prior_socket_size = 0;
+    _dupenv_s(&prior_socket_text, &prior_socket_size, "KICAD_API_SOCKET");
+    char* prior_token_text = nullptr;
+    size_t prior_token_size = 0;
+    _dupenv_s(&prior_token_text, &prior_token_size, "KICAD_API_TOKEN");
+    const std::optional<std::string> prior_socket = prior_socket_text != nullptr ? std::optional<std::string>(prior_socket_text) : std::nullopt;
+    const std::optional<std::string> prior_token = prior_token_text != nullptr ? std::optional<std::string>(prior_token_text) : std::nullopt;
+    std::free(prior_socket_text);
+    std::free(prior_token_text);
     _putenv_s("KICAD_API_SOCKET", url.c_str());
     _putenv_s("KICAD_API_TOKEN", "token");
 #else

@@ -6,8 +6,23 @@
 #include <string>
 #include <utility>
 
-JsonValue::JsonValue(Storage value) :
+JsonValue::JsonValue(std::nullptr_t value) :
+    m_value(value) {}
+
+JsonValue::JsonValue(const bool value) :
+    m_value(value) {}
+
+JsonValue::JsonValue(const double value) :
+    m_value(value) {}
+
+JsonValue::JsonValue(std::string value) :
     m_value(std::move(value)) {}
+
+JsonValue::JsonValue(Array value) :
+    m_value(std::make_shared<const Array>(std::move(value))) {}
+
+JsonValue::JsonValue(Object value) :
+    m_value(std::make_shared<const Object>(std::move(value))) {}
 
 bool JsonValue::is_null() const { return std::holds_alternative<std::nullptr_t>(m_value); }
 
@@ -17,9 +32,19 @@ bool JsonValue::is_number() const { return std::holds_alternative<double>(m_valu
 
 bool JsonValue::is_string() const { return std::holds_alternative<std::string>(m_value); }
 
-bool JsonValue::is_array() const { return std::holds_alternative<Array>(m_value); }
+bool JsonValue::is_array() const {
+    // check for the array storage pointer
+    const auto* array = std::get_if<std::shared_ptr<const Array>>(&m_value);
+    // an empty pointer still names a valid array
+    return array != nullptr && *array != nullptr;
+}
 
-bool JsonValue::is_object() const { return std::holds_alternative<Object>(m_value); }
+bool JsonValue::is_object() const {
+    // check for the object storage pointer
+    const auto* object = std::get_if<std::shared_ptr<const Object>>(&m_value);
+    // an empty pointer still names a valid object
+    return object != nullptr && *object != nullptr;
+}
 
 bool JsonValue::boolean() const { return std::get<bool>(m_value); }
 
@@ -27,16 +52,16 @@ double JsonValue::number() const { return std::get<double>(m_value); }
 
 const std::string& JsonValue::string() const { return std::get<std::string>(m_value); }
 
-const JsonValue::Array& JsonValue::array() const { return std::get<Array>(m_value); }
+const JsonValue::Array& JsonValue::array() const { return *std::get<std::shared_ptr<const Array>>(m_value); }
 
-const JsonValue::Object& JsonValue::object() const { return std::get<Object>(m_value); }
+const JsonValue::Object& JsonValue::object() const { return *std::get<std::shared_ptr<const Object>>(m_value); }
 
 const JsonValue* JsonValue::find(const std::string_view key) const {
     // non-object values carry no member
     if (!is_object())
         return nullptr;
     // look up the member by name
-    const auto& members = std::get<Object>(m_value);
+    const Object& members = object();
     // find the requested member
     const auto it = members.find(std::string(key));
     // hand out the member or nothing

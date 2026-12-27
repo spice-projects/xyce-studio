@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstddef>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -13,11 +15,20 @@ class JsonValue
 public:
     using Array = std::vector<JsonValue>;
     using Object = std::map<std::string, JsonValue>;
-    using Storage = std::variant<std::nullptr_t, bool, double, std::string, Array, Object>;
 
     JsonValue() = default;
 
-    explicit JsonValue(Storage value);
+    explicit JsonValue(std::nullptr_t value);
+
+    explicit JsonValue(bool value);
+
+    explicit JsonValue(double value);
+
+    explicit JsonValue(std::string value);
+
+    explicit JsonValue(Array value);
+
+    explicit JsonValue(Object value);
 
     [[nodiscard]] bool is_null() const;
 
@@ -44,6 +55,8 @@ public:
     [[nodiscard]] const JsonValue* find(std::string_view key) const;
 
 private:
+    using Storage = std::variant<std::nullptr_t, bool, double, std::string, std::shared_ptr<const Array>, std::shared_ptr<const Object>>;
+
     Storage m_value = nullptr;
 };
 
