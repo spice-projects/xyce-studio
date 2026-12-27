@@ -16,7 +16,8 @@ The packaged binaries are compiled against these minimum OS versions
 
 ### Software
 
-- **KiCad 10.0 or newer** (only needed for the KiCad plugin mode)
+- **KiCad 10.0 or newer** (only needed for the KiCad plugin mode; the schematic
+  measurement and plot probe actions require KiCad 11.0 or newer)
 - **Xyce** installed somewhere on disk — Xyce Studio drives the Xyce
   executable; it does not bundle a simulator. The path is configured on
   first use (see [Configuring the Xyce Executable](../user-guide/configuration.md)).
@@ -58,9 +59,13 @@ Restart KiCad so the newly installed plugin is loaded and registered.
 
 ### Step 6: Launch Xyce Studio
 
-Open a schematic project. The plugin appears as a toolbar button in the
-schematic editor — **Run Xyce Circuit Simulator**. Click it to launch the
-simulator with your schematic already netlisted.
+Open a schematic project. The plugin adds schematic toolbar actions:
+**Run Xyce Circuit Simulator**, **Measure RMS in Xyce Studio** and
+**Plot in Xyce Studio**. Launch the simulator first; then select a wire,
+label or symbol and use the measure action to annotate its RMS value in
+the schematic or the plot action to show it in the running studio window.
+The measure and plot actions require KiCad 11 or newer; in KiCad 10 they
+report that requirement and do not issue schematic API commands.
 
 ![KiCad Schematic Editor](../images/kicad-schematic-editor.png)
 

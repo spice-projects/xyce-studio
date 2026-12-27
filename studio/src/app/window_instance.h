@@ -77,6 +77,9 @@ namespace studio
         // hand out the title the bridge lists
         [[nodiscard]] std::string live_window_title() const override;
 
+        // hand out the schematic project directory the window serves
+        [[nodiscard]] std::string live_project_path() const override;
+
         // hand out every dataset the window currently shows
         [[nodiscard]] std::vector<LiveDatasetDescriptor> live_datasets() const override;
 
@@ -91,6 +94,12 @@ namespace studio
 
         // hand out the Fourier tables of one dataset
         [[nodiscard]] std::optional<std::vector<fourier::SignalTable>> live_fourier_tables(int dataset_id) const override;
+
+        // measure one expression on one dataset
+        [[nodiscard]] LiveMeasureResult live_measure(const LiveMeasureRequest& request) override;
+
+        // add one chart to one dataset
+        [[nodiscard]] LivePlotResult live_plot(const LivePlotRequest& request) override;
 
         // route one closed window to the shell that owns it, returning true when it was this one
         bool on_window_closed(albor::WindowHandle closed) override;
@@ -128,6 +137,9 @@ namespace studio
 
         // whether the shell displays a schematic netlist
         bool m_schematic = false;
+
+        // the project directory the schematic source resolves
+        std::filesystem::path m_project_path;
 
         // the shell window of this instance
         std::unique_ptr<MainWindowView> m_view;

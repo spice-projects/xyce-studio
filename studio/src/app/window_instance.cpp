@@ -27,7 +27,7 @@
 #include "views/simulation_parameters/simulation_parameters_dialog_view.h"
 
 studio::WindowInstance::WindowInstance(albor::Application& application, PluginConfig& plugin_config, std::unique_ptr<NetlistSource> netlist_source) :
-    m_application(application), m_plugin_config(plugin_config), m_netlist_source(std::move(netlist_source)), m_schematic(m_netlist_source != nullptr && m_netlist_source->is_read_only()) {}
+    m_application(application), m_plugin_config(plugin_config), m_netlist_source(std::move(netlist_source)), m_schematic(m_netlist_source != nullptr && m_netlist_source->is_read_only()), m_project_path(m_netlist_source != nullptr ? m_netlist_source->working_directory() : std::filesystem::path{}) {}
 
 studio::WindowInstance::~WindowInstance() = default;
 
@@ -242,6 +242,13 @@ std::string studio::WindowInstance::live_window_title() const {
     return "Xyce Studio";
 }
 
+std::string studio::WindowInstance::live_project_path() const {
+    // serialize the project directory as utf-8 like the bridge file paths
+    const std::u8string text = m_project_path.u8string();
+    // hand out the utf-8 bytes
+    return std::string(reinterpret_cast<const char*>(text.data()), text.size());
+}
+
 std::vector<studio::LiveDatasetDescriptor> studio::WindowInstance::live_datasets() const {
     // a shell without the charts has no dataset to describe
     if (m_charts == nullptr)
@@ -280,6 +287,43 @@ std::optional<std::vector<fourier::SignalTable>> studio::WindowInstance::live_fo
         return std::nullopt;
     // hand out the tables the presenter built
     return m_charts->live_fourier_tables(dataset_id);
+}
+
+studio::LiveMeasureResult studio::WindowInstance::live_measure(const LiveMeasureRequest& request) {
+    // a shell without the charts has no dataset to measure
+    if (m_charts == nullptr) {
+        // report the missing dataset
+        LiveMeasureResult result;
+        result.status = LiveMeasureResult::Status::NotFound;
+        result.message = "dataset not found";
+        return result;
+    }
+    // measure through the charts presenter
+    return m_charts->live_measure(request);
+}
+
+studio::LivePlotResult studio::WindowInstance::live_plot(const LivePlotRequest& request) {
+    // a shell without the charts has no dataset to plot
+    if (m_charts == nullptr) {
+        // report the missing dataset
+        LivePlotResult result;
+        result.status = LivePlotResult::Status::NotFound;
+        result.message = "dataset not found";
+        return result;
+    }
+    // create the chart through the charts presenter
+    LivePlotResult result = m_charts->live_plot(request);
+    // show the chart body when the plot succeeded
+    if (result.status == LivePlotResult::Status::Ok) {
+        // reveal the charts body
+        m_charts_visible = true;
+        // update the native body
+        m_view->set_charts_visible(true);
+        // rebuild the document strip with the active chart dataset
+        refresh_documents();
+    }
+    // hand out the plot result
+    return result;
 }
 
 void studio::WindowInstance::open_netlist(const std::filesystem::path& path) {

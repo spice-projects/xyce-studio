@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iomanip>
+#include <locale>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -153,6 +156,85 @@ namespace
         // a chart keys every series by its own name, so a complex source is selected through its derived rows
         return series.contains(expression_name(expression));
     }
+    // name one analysis type for the bridge response
+    std::string plot_type_name(const PlotType type) {
+        // name every analysis type
+        switch (type) {
+        case PlotType::TRANSIENT:
+            return "TRANSIENT";
+        case PlotType::AC:
+            return "AC";
+        case PlotType::DC:
+            return "DC";
+        case PlotType::NOISE:
+            return "NOISE";
+        case PlotType::DC_OPERATING_POINT:
+            return "DC_OPERATING_POINT";
+        case PlotType::FFT:
+            return "FFT";
+        case PlotType::FOURIER:
+            return "FOURIER";
+        case PlotType::PCE:
+            return "PCE";
+        default:
+            return "UNKNOWN";
+        }
+    }
+
+    // format one measurement value and its unit
+    std::string format_measurement(const double value, const std::string& unit) {
+        // format with the chart engine SI prefix rules and drop the unit separator for compact labels
+        std::string text = ChartEngine::format_metric(value, unit);
+        text.erase(std::remove(text.begin(), text.end(), ' '), text.end());
+        // hand out the display string
+        return text;
+    }
+
+    // compute one sample-based RMS value over the selected steps and range
+    template <typename T>
+    std::optional<double> compute_rms(Expression<T>& signal, Expression<double>& abscissa, const std::optional<std::size_t> step, const std::optional<double> from, const std::optional<double> to) {
+        // the number of samples included in the mean
+        std::size_t count = 0;
+        // the sum of squared magnitudes
+        double total = 0.0;
+        // walk every step or only the requested one
+        for (std::size_t index = 0; index < signal.step_count(); ++index) {
+            // skip other steps when one was requested
+            if (step.has_value() && index != *step)
+                continue;
+            // reject a step the abscissa cannot describe
+            if (index >= abscissa.step_count())
+                return std::nullopt;
+            // read the signal and abscissa slices
+            const std::span<const T> values = signal.step_data(index);
+            const std::span<const double> points = abscissa.step_data(index);
+            // reject mismatched step lengths
+            if (values.size() != points.size())
+                return std::nullopt;
+            // iterate every sample of the step
+            for (std::size_t sample = 0; sample < values.size(); ++sample) {
+                // apply the optional lower bound
+                if (from.has_value() && points[sample] < *from)
+                    continue;
+                // apply the optional upper bound
+                if (to.has_value() && points[sample] > *to)
+                    continue;
+                // accumulate the squared magnitude
+                if constexpr (std::is_same_v<T, std::complex<double>>)
+                    total += std::norm(values[sample]);
+                else
+                    total += values[sample] * values[sample];
+                // count the included sample
+                ++count;
+            }
+        }
+        // reject an empty selected range
+        if (count == 0)
+            return std::nullopt;
+        // hand out the root mean square
+        return std::sqrt(total / static_cast<double>(count));
+    }
+
     // the window name the FFT dataset title carries
     std::string fft_window_label(const fft::WindowFunction window) {
         // every window names itself in the title
@@ -1557,6 +1639,205 @@ std::optional<std::vector<fourier::SignalTable>> studio::ChartsPresenter::live_f
         return std::nullopt;
     // hand out the tables the tab already built
     return (*match)->fourier_tables;
+}
+
+studio::LiveMeasureResult studio::ChartsPresenter::live_measure(const LiveMeasureRequest& request) {
+    // build the result with the requested operation echoed
+    LiveMeasureResult result;
+    result.expression = request.expression;
+    result.operation = to_lower(request.operation);
+    result.from = request.from;
+    result.to = request.to;
+    // find the target dataset
+    const auto match = std::find_if(m_datasets.begin(), m_datasets.end(), [&request](const std::unique_ptr<DatasetState>& dataset) { return dataset->id == request.dataset_id; });
+    // reject a missing dataset
+    if (match == m_datasets.end() || (*match)->file == nullptr) {
+        result.status = LiveMeasureResult::Status::NotFound;
+        result.message = "dataset not found";
+        return result;
+    }
+    // keep the dataset state and current revision
+    DatasetState& state = **match;
+    result.revision = state.content_revision;
+    // reject a stale revision before reading the dataset
+    if (request.revision.has_value() && *request.revision != state.content_revision) {
+        result.status = LiveMeasureResult::Status::Stale;
+        result.message = "revision changed";
+        return result;
+    }
+    // accept only the RMS operation for now
+    if (result.operation != "rms") {
+        result.status = LiveMeasureResult::Status::UnsupportedOperation;
+        result.message = "unsupported measurement operation: " + request.operation;
+        return result;
+    }
+    // trim the requested expression
+    const std::string expression = trim(request.expression);
+    // reject an empty expression
+    if (expression.empty()) {
+        result.status = LiveMeasureResult::Status::InvalidExpression;
+        result.message = "measurement expression is empty";
+        return result;
+    }
+    // resolve the expression on the dataset manager
+    ExpressionManager& manager = state.file->expression_manager();
+    const std::size_t before = manager.expressions().size();
+    AnyExpression* evaluated = manager.evaluate(expression);
+    // reject an expression the manager cannot resolve
+    if (evaluated == nullptr) {
+        result.status = LiveMeasureResult::Status::InvalidExpression;
+        result.message = "expression not found: " + expression;
+        return result;
+    }
+    // bump the revision when evaluating added a derived expression
+    if (manager.expressions().size() != before)
+        state.content_revision = ++m_next_content_revision;
+    result.revision = state.content_revision;
+    result.expression = expression_name(*evaluated);
+    result.unit = expression_unit(*evaluated);
+    result.analysis = plot_type_name(state.file->plot_type());
+    // reject a requested step outside the dataset
+    if (request.step.has_value() && *request.step >= manager.abscissa().step_count()) {
+        result.status = LiveMeasureResult::Status::Failed;
+        result.message = "step index is out of range";
+        return result;
+    }
+    // compute the RMS value over the selected data
+    const std::optional<double> value = std::visit([&manager, &request](auto& expression) { return compute_rms(expression, manager.abscissa(), request.step, request.from, request.to); }, *evaluated);
+    // reject an empty selected range
+    if (!value.has_value()) {
+        result.status = LiveMeasureResult::Status::Failed;
+        result.message = "no samples in the requested range";
+        return result;
+    }
+    // fill the successful measurement
+    result.status = LiveMeasureResult::Status::Ok;
+    result.value = *value;
+    result.formatted = format_measurement(*value, result.unit);
+    return result;
+}
+
+studio::LivePlotResult studio::ChartsPresenter::live_plot(const LivePlotRequest& request) {
+    // build the result over the requested dataset
+    LivePlotResult result;
+    // find the target dataset
+    const auto match = std::find_if(m_datasets.begin(), m_datasets.end(), [&request](const std::unique_ptr<DatasetState>& dataset) { return dataset->id == request.dataset_id; });
+    // reject a missing dataset
+    if (match == m_datasets.end() || (*match)->file == nullptr) {
+        result.status = LivePlotResult::Status::NotFound;
+        result.message = "dataset not found";
+        return result;
+    }
+    // keep the dataset state and current revision
+    DatasetState& state = **match;
+    result.revision = state.content_revision;
+    // reject a stale revision before modifying the chart
+    if (request.revision.has_value() && *request.revision != state.content_revision) {
+        result.status = LivePlotResult::Status::Stale;
+        result.message = "revision changed";
+        return result;
+    }
+    // accept the add-to-existing and new-chart modes
+    const std::string mode = request.mode.empty() ? "add" : request.mode;
+    if (mode != "new_chart" && mode != "add") {
+        result.status = LivePlotResult::Status::UnsupportedOperation;
+        result.message = "unsupported chart mode: " + request.mode;
+        return result;
+    }
+    // reject a Fourier table dataset without charts
+    if (state.fourier) {
+        result.status = LivePlotResult::Status::UnsupportedOperation;
+        result.message = "a Fourier table dataset cannot be plotted";
+        return result;
+    }
+    // require at least one expression
+    if (request.expressions.empty()) {
+        result.status = LivePlotResult::Status::InvalidExpression;
+        result.message = "no expressions to plot";
+        return result;
+    }
+    // resolve every requested expression on the dataset manager
+    ExpressionManager& manager = state.file->expression_manager();
+    const std::size_t before = manager.expressions().size();
+    std::set<AnyExpression*> selected;
+    // collect the resolved expression names
+    std::vector<std::string> names;
+    // resolve every expression in order
+    for (const std::string& requested : request.expressions) {
+        // trim the expression text
+        const std::string expression = trim(requested);
+        // resolve the expression
+        AnyExpression* evaluated = expression.empty() ? nullptr : manager.evaluate(expression);
+        // reject an expression the manager cannot resolve
+        if (evaluated == nullptr) {
+            result.status = LivePlotResult::Status::InvalidExpression;
+            result.message = "expression not found: " + requested;
+            // bump the revision when earlier expressions were appended
+            if (manager.expressions().size() != before)
+                state.content_revision = ++m_next_content_revision;
+            result.revision = state.content_revision;
+            return result;
+        }
+        // keep the expression and its canonical name
+        selected.insert(evaluated);
+        names.push_back(expression_name(*evaluated));
+    }
+    // bump the revision when evaluating added a derived expression
+    if (manager.expressions().size() != before)
+        state.content_revision = ++m_next_content_revision;
+    result.revision = state.content_revision;
+    // cancel interactions owned by the previous active dataset
+    cancel_interaction();
+    // choose the existing XY chart in add mode or create a new chart otherwise
+    std::size_t chart_index = 0;
+    bool reuse_chart = false;
+    if (mode == "add") {
+        // find the first cartesian chart of the dataset
+        for (std::size_t index = 0; index < state.controller->chart_count(); ++index) {
+            // inspect the chart kind
+            const ChartEngine* candidate = state.controller->chart(index);
+            // use the first cartesian chart
+            if (candidate != nullptr && candidate->kind() == ChartKind::XY) {
+                chart_index = index;
+                reuse_chart = true;
+                break;
+            }
+        }
+    }
+    // create a chart when no reusable chart exists
+    if (!reuse_chart) {
+        // create the new chart before switching the active dataset
+        ChartEngine* chart = state.controller->add_chart(ChartKind::XY);
+        // reject a refused chart creation
+        if (chart == nullptr) {
+            result.status = LivePlotResult::Status::Failed;
+            result.message = "chart could not be created";
+            return result;
+        }
+        // target the chart just appended
+        chart_index = state.controller->chart_count() - 1;
+    }
+    else {
+        // keep the series the reused chart already plots
+        ChartEngine* chart = state.controller->chart(chart_index);
+        // add every existing expression to the new selection
+        for (AnyExpression* existing : chart->selected_expressions())
+            selected.insert(existing);
+    }
+    // activate the target dataset once the chart exists
+    m_active_dataset = static_cast<std::size_t>(std::distance(m_datasets.begin(), match));
+    // plot the resolved expressions on the target chart
+    state.controller->plot_expressions(chart_index, selected);
+    // publish the updated scene and dataset state
+    publish_scene();
+    notify_tabs_changed();
+    // build the response chart state
+    result.status = LivePlotResult::Status::Ok;
+    result.chart_index = chart_index;
+    result.chart.kind = ChartKind::XY;
+    result.chart.expressions = std::move(names);
+    // hand out the successful plot result
+    return result;
 }
 
 studio::LiveDatasetDescriptor studio::ChartsPresenter::live_dataset_descriptor(const DatasetState& state) const {

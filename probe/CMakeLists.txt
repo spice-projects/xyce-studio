@@ -1,0 +1,10 @@
+# the headless KiCad probe helper links only the domain core
+add_library(xyce-probe-lib STATIC src/probe_command.cpp)
+add_library(xyce::probe ALIAS xyce-probe-lib)
+target_include_directories(xyce-probe-lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_features(xyce-probe-lib PUBLIC cxx_std_20)
+target_link_libraries(xyce-probe-lib PUBLIC xyce::core xyce-build-flags)
+add_executable(xyce-studio-probe src/main.cpp)
+target_link_libraries(xyce-studio-probe PRIVATE xyce-probe-lib)
+set_target_properties(xyce-studio-probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+install(TARGETS xyce-studio-probe RUNTIME DESTINATION artifacts COMPONENT RuntimeDeps)

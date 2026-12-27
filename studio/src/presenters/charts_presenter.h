@@ -158,6 +158,12 @@ namespace studio
         // hand out the Fourier tables of one dataset
         [[nodiscard]] std::optional<std::vector<fourier::SignalTable>> live_fourier_tables(int dataset_id) const;
 
+        // measure one expression on one dataset
+        [[nodiscard]] LiveMeasureResult live_measure(const LiveMeasureRequest& request);
+
+        // add one chart to one dataset
+        [[nodiscard]] LivePlotResult live_plot(const LivePlotRequest& request);
+
     private:
         // the role a dataset plays in the tab set
         enum class DatasetRole
