@@ -4,6 +4,9 @@
 
 #include "common/types/base_types.pb.h"
 
+// report whether the connected KiCad version exposes the schematic IPC API
+[[nodiscard]] bool kicad_supports_schematic_api(const kiapi::common::types::KiCadVersion& version);
+
 // live KiCad document state captured through the schematic IPC API
 struct SchematicContext
 {

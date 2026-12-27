@@ -7,6 +7,7 @@ import tempfile
 import time
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -277,6 +278,50 @@ class LiveBridgeChecks(unittest.TestCase):
                 # assert: both chunks are npy payloads from the same snapshot
                 self.assertEqual(first_payload[:6], b"\x93NUMPY")
                 self.assertEqual(second_payload[:6], b"\x93NUMPY")
+
+    def test_the_bridge_measures_a_signal_and_creates_a_chart(self) -> None:
+        # arrange: a loaded transient dataset in an isolated discovery directory
+        dataset = Path(__file__).resolve().parents[1] / "tests_studio" / "fixtures" / "tran-simple-01.csv"
+        with tempfile.TemporaryDirectory() as scratch:
+            # the configuration root the discovery record lands under
+            config = Path(scratch) / "config"
+            with TestSession(launch(args=["--dataset", str(dataset)], env={"XDG_CONFIG_HOME": str(config)}), self.id()) as app:
+                # act: wait for the bridge and read the window and dataset descriptors
+                ipc = config / "xyce-studio" / "ipc"
+                app.wait_for_condition(lambda: ipc.exists() and len(list(ipc.glob("*.json"))) == 1, timeout=10.0, message="expected the live bridge discovery record")
+                record = json.loads(next(ipc.glob("*.json")).read_text())
+                authorization = "Bearer " + record["token"]
+                windows_request = urllib.request.Request(record["endpoint"] + "/v1/windows", headers={"Authorization": authorization})
+                with urllib.request.urlopen(windows_request, timeout=5.0) as response:
+                    window = json.loads(response.read())["windows"][0]
+                datasets_request = urllib.request.Request(f"{record['endpoint']}/v1/windows/{window['id']}/datasets", headers={"Authorization": authorization})
+                with urllib.request.urlopen(datasets_request, timeout=5.0) as response:
+                    descriptor = json.loads(response.read())["datasets"][0]
+                # act: request the RMS measurement for the first signal
+                query = urllib.parse.urlencode({"expression": "V(1)", "operation": "rms", "revision": descriptor["revision"]})
+                measure_request = urllib.request.Request(f"{record['endpoint']}/v1/windows/{window['id']}/datasets/{descriptor['id']}/measure?{query}", headers={"Authorization": authorization})
+                with urllib.request.urlopen(measure_request, timeout=5.0) as response:
+                    measurement = json.loads(response.read())
+                # assert: the measurement names the expression, unit and analysis
+                self.assertEqual(measurement["expression"], "V(1)")
+                self.assertEqual(measurement["operation"], "rms")
+                self.assertEqual(measurement["unit"], "V")
+                self.assertEqual(measurement["analysis"], "TRANSIENT")
+                self.assertEqual(measurement["revision"], descriptor["revision"])
+                self.assertGreater(measurement["value"], 0.0)
+                # act: add a derived expression to the existing chart
+                chart_body = json.dumps({"expressions": ["V(1) * 2"], "revision": descriptor["revision"]}).encode("utf-8")
+                chart_request = urllib.request.Request(f"{record['endpoint']}/v1/windows/{window['id']}/datasets/{descriptor['id']}/charts", data=chart_body, method="POST", headers={"Authorization": authorization, "Content-Type": "application/json"})
+                with urllib.request.urlopen(chart_request, timeout=5.0) as response:
+                    created = json.loads(response.read())["chart"]
+                # assert: the existing chart was reused and the dataset exposes its expression
+                self.assertEqual(created["expressions"], ["V(1) * 2"])
+                with urllib.request.urlopen(datasets_request, timeout=5.0) as response:
+                    updated = json.loads(response.read())["datasets"][0]
+                self.assertIn("V(1) * 2", [entry["name"] for entry in updated["expressions"]])
+                self.assertEqual(len(updated["charts"]), len(descriptor["charts"]))
+                self.assertIn("V(1) * 2", updated["charts"][0]["expressions"])
+                app.get_by_id("charts_view").wait_for_exists()
 
     def test_the_bridge_is_disabled_by_the_environment(self) -> None:
         # arrange: a launch that switches the bridge off

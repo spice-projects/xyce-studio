@@ -14,7 +14,7 @@ add_executable(xyce-studio-tests ${TEST_FILES})
 add_dependencies(xyce-studio-tests kicad-proto)
 
 # link the studio library, which brings the studio and domain headers, the toolkit, the compiler contract and its dependencies, plus gtest
-target_link_libraries(xyce-studio-tests PRIVATE xyce::studio xyce::core GTest::gtest_main)
+target_link_libraries(xyce-studio-tests PRIVATE xyce::studio xyce::probe GTest::gtest_main)
 
 # the instrumented presets run the suite under a collector, which makes wall-clock budgets meaningless
 if(XYCE_COVERAGE)
