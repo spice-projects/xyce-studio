@@ -4,6 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xyce-studio-client"
+# stamped from the release tag by the release workflow
 version = "0.1.0"
 description = "Pure Python client for the Xyce Studio live Jupyter bridge"
 readme = "README.md"

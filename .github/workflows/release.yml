@@ -360,6 +360,22 @@ jobs:
           # zip from inside artifacts/linux so the archive has no path prefix
           (cd artifacts/linux && zip -qry "../../packages/xyce-studio-linux.zip" .)
 
+      - name: Build Python client package
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 -m venv .venv-python
+          .venv-python/bin/pip install --quiet build
+          # the release tag decides the Python package version (issue #338)
+          sed -i "s|^version = .*|version = \"$VERSION\"|" python/pyproject.toml
+          if ! grep -Fxq "version = \"$VERSION\"" python/pyproject.toml; then
+            echo "::error::failed to stamp the Python package version $VERSION"
+            exit 1
+          fi
+          .venv-python/bin/python -m build python --outdir packages
+
       # nothing may reach gh release upload unless the packages are complete:
       # v1.2 shipped a linux plugin zip with 1 of its 23 runtime libraries
       # because a single unquoted argument silently dropped the rest (#267)
@@ -386,6 +402,13 @@ jobs:
             fi
             if ! grep -q "\"$4\"" <<< "$1"; then
               echo "::error::$3 metadata.json carries the wrong platform (expected \"$4\")"
+              fail=1
+            fi
+          }
+
+          expect_package_version() {
+            if ! grep -Fxq "Version: $VERSION" <<< "$1"; then
+              echo "::error::$2 carries the wrong version (expected $VERSION)"
               fail=1
             fi
           }
@@ -458,6 +481,26 @@ jobs:
           expect_member "$mac_members" "plugins/Xyce Studio.app/Contents/MacOS/xyce-studio" "macos plugin zip is missing the executable"
           expect_metadata "$(unzip -p packages/kicad-xyce-plugin-macos.zip metadata.json)" 1 "macos plugin" "macos"
 
+          # python client: both artifacts carry every module and the release tag version
+          python_wheel="packages/xyce_studio_client-$VERSION-py3-none-any.whl"
+          python_sdist="packages/xyce_studio_client-$VERSION.tar.gz"
+          for package in "$python_wheel" "$python_sdist"; do
+            if [ ! -f "$package" ]; then
+              echo "::error::missing Python package artifact: $package"
+              fail=1
+            fi
+          done
+          if [ -f "$python_wheel" ] && [ -f "$python_sdist" ]; then
+            wheel_members=$(unzip -Z1 "$python_wheel")
+            sdist_members=$(tar -tzf "$python_sdist")
+            for module in __init__ client discovery magic models; do
+              expect_member "$wheel_members" "xyce_studio/$module.py" "python wheel is missing xyce_studio/$module.py"
+              expect_member "$sdist_members" "xyce_studio_client-$VERSION/src/xyce_studio/$module.py" "python sdist is missing src/xyce_studio/$module.py"
+            done
+            expect_package_version "$(unzip -p "$python_wheel" "xyce_studio_client-$VERSION.dist-info/METADATA")" "python wheel METADATA"
+            expect_package_version "$(tar -xOzf "$python_sdist" "xyce_studio_client-$VERSION/PKG-INFO")" "python sdist PKG-INFO"
+          fi
+
           exit $fail
 
       - name: Associate with GitHub Release
@@ -471,4 +514,6 @@ jobs:
             "packages/xyce-studio-macos.zip" \
             "packages/xyce-studio-windows.zip" \
             "packages/xyce-studio-linux.zip" \
+            "packages/xyce_studio_client-${{ steps.version.outputs.version }}-py3-none-any.whl" \
+            "packages/xyce_studio_client-${{ steps.version.outputs.version }}.tar.gz" \
             --clobber
