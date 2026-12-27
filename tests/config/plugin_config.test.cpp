@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include "config/plugin_config.h"
+#include "core/util.h"
 
 TEST(PluginConfigChecks, is_valid_returns_false_for_empty_path) {
     // arrange
@@ -247,8 +248,11 @@ TEST(PluginConfigChecks, round_trips_the_parallel_configuration) {
     // arrange
     const auto config_root = std::filesystem::temp_directory_path() / "xyce_studio_parallel_config_roundtrip";
     std::filesystem::create_directories(config_root);
-    const char* previous = std::getenv("XDG_CONFIG_HOME");
-    const std::string previous_value = previous != nullptr ? previous : "";
+#if defined(_WIN32)
+    const auto previous = get_environment_variable("APPDATA");
+#else
+    const auto previous = get_environment_variable("XDG_CONFIG_HOME");
+#endif
 #if defined(_WIN32)
     _putenv_s("APPDATA", config_root.string().c_str());
 #else
@@ -269,10 +273,10 @@ TEST(PluginConfigChecks, round_trips_the_parallel_configuration) {
     EXPECT_EQ(loaded.process_count(), 6u);
     EXPECT_EQ(loaded.mpi_launcher_arguments(), "--oversubscribe -x FOO");
 #if defined(_WIN32)
-    _putenv_s("APPDATA", previous_value.c_str());
+    _putenv_s("APPDATA", previous.has_value() ? previous->c_str() : "");
 #else
-    if (previous != nullptr)
-        setenv("XDG_CONFIG_HOME", previous_value.c_str(), 1);
+    if (previous.has_value())
+        setenv("XDG_CONFIG_HOME", previous->c_str(), 1);
     else
         unsetenv("XDG_CONFIG_HOME");
 #endif
@@ -290,8 +294,11 @@ TEST(PluginConfigChecks, loads_a_config_file_written_before_the_parallel_keys_ex
         std::ofstream file(config_file);
         file << "{\n    \"xyce_executable_path\": \"/usr/bin/env\"\n}\n";
     }
-    const char* previous = std::getenv("XDG_CONFIG_HOME");
-    const std::string previous_value = previous != nullptr ? previous : "";
+#if defined(_WIN32)
+    const auto previous = get_environment_variable("APPDATA");
+#else
+    const auto previous = get_environment_variable("XDG_CONFIG_HOME");
+#endif
 #if defined(_WIN32)
     _putenv_s("APPDATA", config_root.string().c_str());
 #else
@@ -306,10 +313,10 @@ TEST(PluginConfigChecks, loads_a_config_file_written_before_the_parallel_keys_ex
     EXPECT_EQ(loaded.process_count(), 1u);
     EXPECT_TRUE(loaded.mpi_launcher_arguments().empty());
 #if defined(_WIN32)
-    _putenv_s("APPDATA", previous_value.c_str());
+    _putenv_s("APPDATA", previous.has_value() ? previous->c_str() : "");
 #else
-    if (previous != nullptr)
-        setenv("XDG_CONFIG_HOME", previous_value.c_str(), 1);
+    if (previous.has_value())
+        setenv("XDG_CONFIG_HOME", previous->c_str(), 1);
     else
         unsetenv("XDG_CONFIG_HOME");
 #endif
@@ -327,8 +334,11 @@ TEST(PluginConfigChecks, loads_a_config_file_written_with_the_legacy_key_spellin
         std::ofstream file(config_file);
         file << "{\n    \"XyceExecutablePath\": \"/usr/bin/env\"\n}\n";
     }
-    const char* previous = std::getenv("XDG_CONFIG_HOME");
-    const std::string previous_value = previous != nullptr ? previous : "";
+#if defined(_WIN32)
+    const auto previous = get_environment_variable("APPDATA");
+#else
+    const auto previous = get_environment_variable("XDG_CONFIG_HOME");
+#endif
 #if defined(_WIN32)
     _putenv_s("APPDATA", config_root.string().c_str());
 #else
@@ -341,10 +351,10 @@ TEST(PluginConfigChecks, loads_a_config_file_written_with_the_legacy_key_spellin
     EXPECT_FALSE(loaded.parallel_enabled());
     EXPECT_EQ(loaded.process_count(), 1u);
 #if defined(_WIN32)
-    _putenv_s("APPDATA", previous_value.c_str());
+    _putenv_s("APPDATA", previous.has_value() ? previous->c_str() : "");
 #else
-    if (previous != nullptr)
-        setenv("XDG_CONFIG_HOME", previous_value.c_str(), 1);
+    if (previous.has_value())
+        setenv("XDG_CONFIG_HOME", previous->c_str(), 1);
     else
         unsetenv("XDG_CONFIG_HOME");
 #endif
@@ -362,8 +372,11 @@ TEST(PluginConfigChecks, loads_a_config_file_with_malformed_parallel_values) {
         std::ofstream file(config_file);
         file << "{\n    \"xyce_executable_path\": \"/usr/bin/env\",\n    \"parallel_enabled\": \"yes\",\n    \"process_count\": \"many\"\n}\n";
     }
-    const char* previous = std::getenv("XDG_CONFIG_HOME");
-    const std::string previous_value = previous != nullptr ? previous : "";
+#if defined(_WIN32)
+    const auto previous = get_environment_variable("APPDATA");
+#else
+    const auto previous = get_environment_variable("XDG_CONFIG_HOME");
+#endif
 #if defined(_WIN32)
     _putenv_s("APPDATA", config_root.string().c_str());
 #else
@@ -376,10 +389,10 @@ TEST(PluginConfigChecks, loads_a_config_file_with_malformed_parallel_values) {
     EXPECT_FALSE(loaded.parallel_enabled());
     EXPECT_EQ(loaded.process_count(), 1u);
 #if defined(_WIN32)
-    _putenv_s("APPDATA", previous_value.c_str());
+    _putenv_s("APPDATA", previous.has_value() ? previous->c_str() : "");
 #else
-    if (previous != nullptr)
-        setenv("XDG_CONFIG_HOME", previous_value.c_str(), 1);
+    if (previous.has_value())
+        setenv("XDG_CONFIG_HOME", previous->c_str(), 1);
     else
         unsetenv("XDG_CONFIG_HOME");
 #endif
@@ -397,8 +410,11 @@ TEST(PluginConfigChecks, loads_a_config_file_with_a_non_string_launcher_value) {
         std::ofstream file(config_file);
         file << "{\n    \"xyce_executable_path\": \"/usr/bin/env\",\n    \"parallel_enabled\": true,\n    \"mpi_launcher_path\": 123,\n    \"process_count\": 4\n}\n";
     }
-    const char* previous = std::getenv("XDG_CONFIG_HOME");
-    const std::string previous_value = previous != nullptr ? previous : "";
+#if defined(_WIN32)
+    const auto previous = get_environment_variable("APPDATA");
+#else
+    const auto previous = get_environment_variable("XDG_CONFIG_HOME");
+#endif
 #if defined(_WIN32)
     _putenv_s("APPDATA", config_root.string().c_str());
 #else
@@ -412,10 +428,10 @@ TEST(PluginConfigChecks, loads_a_config_file_with_a_non_string_launcher_value) {
     EXPECT_TRUE(loaded.mpi_launcher_path().empty());
     EXPECT_EQ(loaded.process_count(), 4u);
 #if defined(_WIN32)
-    _putenv_s("APPDATA", previous_value.c_str());
+    _putenv_s("APPDATA", previous.has_value() ? previous->c_str() : "");
 #else
-    if (previous != nullptr)
-        setenv("XDG_CONFIG_HOME", previous_value.c_str(), 1);
+    if (previous.has_value())
+        setenv("XDG_CONFIG_HOME", previous->c_str(), 1);
     else
         unsetenv("XDG_CONFIG_HOME");
 #endif
@@ -433,8 +449,11 @@ TEST(PluginConfigChecks, loads_a_config_file_with_a_fractional_process_count) {
         std::ofstream file(config_file);
         file << "{\n    \"xyce_executable_path\": \"/usr/bin/env\",\n    \"process_count\": 4.5\n}\n";
     }
-    const char* previous = std::getenv("XDG_CONFIG_HOME");
-    const std::string previous_value = previous != nullptr ? previous : "";
+#if defined(_WIN32)
+    const auto previous = get_environment_variable("APPDATA");
+#else
+    const auto previous = get_environment_variable("XDG_CONFIG_HOME");
+#endif
 #if defined(_WIN32)
     _putenv_s("APPDATA", config_root.string().c_str());
 #else
@@ -445,10 +464,10 @@ TEST(PluginConfigChecks, loads_a_config_file_with_a_fractional_process_count) {
     // assert
     EXPECT_EQ(loaded.process_count(), 1u);
 #if defined(_WIN32)
-    _putenv_s("APPDATA", previous_value.c_str());
+    _putenv_s("APPDATA", previous.has_value() ? previous->c_str() : "");
 #else
-    if (previous != nullptr)
-        setenv("XDG_CONFIG_HOME", previous_value.c_str(), 1);
+    if (previous.has_value())
+        setenv("XDG_CONFIG_HOME", previous->c_str(), 1);
     else
         unsetenv("XDG_CONFIG_HOME");
 #endif
@@ -466,8 +485,11 @@ TEST(PluginConfigChecks, loads_a_config_file_with_a_trailing_garbage_process_cou
         std::ofstream file(config_file);
         file << "{\n    \"xyce_executable_path\": \"/usr/bin/env\",\n    \"process_count\": 4abc\n}\n";
     }
-    const char* previous = std::getenv("XDG_CONFIG_HOME");
-    const std::string previous_value = previous != nullptr ? previous : "";
+#if defined(_WIN32)
+    const auto previous = get_environment_variable("APPDATA");
+#else
+    const auto previous = get_environment_variable("XDG_CONFIG_HOME");
+#endif
 #if defined(_WIN32)
     _putenv_s("APPDATA", config_root.string().c_str());
 #else
@@ -478,10 +500,10 @@ TEST(PluginConfigChecks, loads_a_config_file_with_a_trailing_garbage_process_cou
     // assert
     EXPECT_EQ(loaded.process_count(), 1u);
 #if defined(_WIN32)
-    _putenv_s("APPDATA", previous_value.c_str());
+    _putenv_s("APPDATA", previous.has_value() ? previous->c_str() : "");
 #else
-    if (previous != nullptr)
-        setenv("XDG_CONFIG_HOME", previous_value.c_str(), 1);
+    if (previous.has_value())
+        setenv("XDG_CONFIG_HOME", previous->c_str(), 1);
     else
         unsetenv("XDG_CONFIG_HOME");
 #endif

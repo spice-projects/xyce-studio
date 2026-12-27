@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 
 #include "core/executable_probe.h"
+#include "core/util.h"
 
 TEST(ExecutableProbeChecks, captures_standard_output_and_reports_the_exit_code) {
     // arrange
@@ -189,8 +190,7 @@ TEST(ExecutableProbeChecks, resolves_a_bare_program_name_through_the_platform_lo
     const auto fake = std::filesystem::absolute(std::filesystem::path(testing::internal::GetArgvs()[0]).parent_path() / "fake-xyce");
 #endif
     const auto directory = fake.parent_path().string();
-    const char* previous_path = std::getenv("PATH");
-    const std::string previous = previous_path != nullptr ? previous_path : "";
+    const std::string previous = get_environment_variable("PATH").value_or("");
 #if defined(_WIN32)
     _putenv_s("PATH", directory.c_str());
     _putenv_s("XYCE_FAKE_STDOUT", "loaded");

@@ -14,6 +14,7 @@
 #include <gtest/gtest.h>
 
 #include "config/xyce_capabilities.h"
+#include "core/util.h"
 
 TEST(XyceCapabilitiesChecks, parse_classifies_a_parallel_build_from_its_first_line) {
     // arrange
@@ -331,8 +332,7 @@ TEST(XyceCapabilitiesChecks, discover_prefers_mpirun_over_mpiexec_on_the_path) {
     ::chmod(mpirun.c_str(), 0755);
     ::chmod(mpiexec.c_str(), 0755);
 #endif
-    const char* previous_path = std::getenv("PATH");
-    const std::string previous = previous_path != nullptr ? previous_path : "";
+    const std::string previous = get_environment_variable("PATH").value_or("");
 #if defined(_WIN32)
     _putenv_s("PATH", directory.string().c_str());
 #else
@@ -368,8 +368,7 @@ TEST(XyceCapabilitiesChecks, discover_falls_back_to_mpiexec_when_mpirun_is_absen
 #if !defined(_WIN32)
     ::chmod(mpiexec.c_str(), 0755);
 #endif
-    const char* previous_path = std::getenv("PATH");
-    const std::string previous = previous_path != nullptr ? previous_path : "";
+    const std::string previous = get_environment_variable("PATH").value_or("");
 #if defined(_WIN32)
     _putenv_s("PATH", directory.string().c_str());
 #else
@@ -393,8 +392,7 @@ TEST(XyceCapabilitiesChecks, discover_returns_empty_when_no_launcher_is_on_the_p
     std::error_code ec;
     std::filesystem::remove_all(directory, ec);
     std::filesystem::create_directories(directory);
-    const char* previous_path = std::getenv("PATH");
-    const std::string previous = previous_path != nullptr ? previous_path : "";
+    const std::string previous = get_environment_variable("PATH").value_or("");
 #if defined(_WIN32)
     _putenv_s("PATH", directory.string().c_str());
 #else
@@ -427,8 +425,7 @@ TEST(XyceCapabilitiesChecks, discover_ignores_a_launcher_without_the_executable_
         mpirun_file << "launcher";
     }
     ::chmod(mpirun.c_str(), 0644);
-    const char* previous_path = std::getenv("PATH");
-    const std::string previous = previous_path != nullptr ? previous_path : "";
+    const std::string previous = get_environment_variable("PATH").value_or("");
     setenv("PATH", directory.string().c_str(), 1);
     // act
     const auto discovered = discover_mpi_launcher();
