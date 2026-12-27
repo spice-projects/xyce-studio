@@ -154,7 +154,7 @@ ProcessProbeResult run_executable_probe(const std::string& program, const std::v
         return result;
 #if defined(_WIN32)
     // inheritable security attributes for the pipe write ends
-    const SECURITY_ATTRIBUTES security_attributes = inheritable_attributes();
+    SECURITY_ATTRIBUTES security_attributes = inheritable_attributes();
     // the pipe ends for stdout and stderr
     HANDLE out_read = nullptr;
     HANDLE out_write = nullptr;
