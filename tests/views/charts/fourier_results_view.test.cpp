@@ -1,12 +1,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "albor/render/picture_resource.h"
 #include "albor/render/shaped_run.h"
 #include "albor/runtime/binding_engine.h"
 #include "albor/text/text_engine.h"
@@ -41,6 +43,68 @@ namespace
         }
 
         [[nodiscard]] bool ready() const override { return true; }
+    };
+
+    // the render context double keeps the picture the table hands to the surface
+    class FakePictureContext final : public albor::RenderContext
+    {
+    public:
+        void save() override {}
+
+        void restore() override {}
+
+        void set_transform(const albor::Transform&) override {}
+
+        [[nodiscard]] const albor::Transform& transform() const override { return m_transform; }
+
+        void clip_rect(const albor::Rect&) override {}
+
+        void clip_rounded_rect(const albor::Rect&, float) override {}
+
+        [[nodiscard]] const albor::Rect& clip() const override { return m_clip; }
+
+        void set_opacity(float) override {}
+
+        [[nodiscard]] float opacity() const override { return 1.0f; }
+
+        void push_layer(float) override {}
+
+        void pop_layer() override {}
+
+        void draw_rect(const albor::Rect&, const albor::Paint&) override {}
+
+        void draw_rounded_rect(const albor::Rect&, float, const albor::Paint&) override {}
+
+        void draw_polyline(const std::span<const albor::Point>&, const albor::StrokeStyle&) override {}
+
+        void draw_shadow(const albor::Rect&, float, const albor::Shadow&) override {}
+
+        void draw_text(const albor::TextLayout&, albor::Point, const albor::Paint&) override {}
+
+        void draw_line_batch(const std::shared_ptr<const albor::LineBatch>&, const albor::Transform&, const albor::StrokeStyle&) override {}
+
+        void draw_path(const std::shared_ptr<const albor::PathResource>&, const albor::Transform&, const albor::Paint&) override {}
+
+        void draw_picture(const std::shared_ptr<const albor::PictureResource>& picture, const albor::Transform&) override {
+            // keep the recorded picture the view handed to the surface
+            m_picture = picture;
+        }
+
+        void draw_image(const std::shared_ptr<const albor::ImageResource>&, const albor::Rect&, const albor::Paint&) override {}
+
+        void draw_mesh(const std::shared_ptr<const albor::MeshResource>&, const std::shared_ptr<const albor::ImageResource>&, const albor::Paint&) override {}
+
+        [[nodiscard]] const std::shared_ptr<const albor::PictureResource>& picture() const { return m_picture; }
+
+    private:
+        // the picture the view painted
+        std::shared_ptr<const albor::PictureResource> m_picture;
+
+        // the identity transform the context reports
+        albor::Transform m_transform;
+
+        // the unclipped area the context reports
+        albor::Rect m_clip = albor::DrawCommand::unclipped();
     };
 } // namespace
 
@@ -427,4 +491,37 @@ TEST(StudioFourierResultsViewChecks, the_table_fills_the_offered_page) {
     // assert: a bounded page is what the table fills
     EXPECT_FLOAT_EQ(bounded_size.width, 900.0f);
     EXPECT_FLOAT_EQ(bounded_size.height, 700.0f);
+}
+
+TEST(StudioFourierResultsViewChecks, a_long_signal_name_is_clipped_only_at_the_thd_column) {
+    // arrange: a table over a long hierarchical signal and one harmonic in a fixed page
+    albor::BindingEngine engine;
+    FakeTextEngine text;
+    studio::FourierResultsView view(&engine, &text);
+    const std::string signal = "V(/POWER_AMPLIFIER/LINE-OUT)";
+    view.set_title("FOUR: 1000 Hz");
+    view.set_tables({{.signal = signal, .step = "", .thd = "4.073 %", .harmonics = "2", .gridsize = "200", .interpolation = "Cubic Spline", .rows = {{.harmonic = 0, .frequency = "0.000000e+00", .magnitude = "7.783232e-02", .phase = "0.000000e+00", .norm_magnitude = "0.000000e+00", .norm_phase = "0.000000e+00"}}}});
+    view.arrange(albor::Rect::from_origin_size(albor::Point{.x = 0.0f, .y = 0.0f}, albor::Size{.width = 600.0f, .height = 400.0f}));
+    // act: paint the table and keep the recorded picture
+    FakePictureContext context;
+    view.paint_content(context);
+    // assert: the table recorded a picture
+    ASSERT_NE(context.picture(), nullptr);
+    // assert: the signal label sits in the band with the clip reaching the THD column
+    const std::vector<albor::DrawCommand>& commands = context.picture()->commands();
+    const albor::DrawCommand* signal_command = nullptr;
+    for (const albor::DrawCommand& command : commands) {
+        // only text commands can carry the signal label
+        if (command.kind() != albor::DrawCommandKind::Text)
+            continue;
+        // the signal label starts at the leading inset with one six pixel glyph per character
+        if (command.text_geometry().origin.x == 14.0f && command.text_geometry().layout.size.width == static_cast<float>(signal.size()) * 6.0f)
+            signal_command = &command;
+    }
+    ASSERT_NE(signal_command, nullptr);
+    // assert: the clip spans from the leading inset to the left edge of the THD column
+    EXPECT_FLOAT_EQ(signal_command->clip().x, 14.0f);
+    EXPECT_FLOAT_EQ(signal_command->clip().width, 374.4f);
+    // assert: the complete signal run fits inside the clip
+    EXPECT_LE(signal_command->text_geometry().origin.x + signal_command->text_geometry().layout.size.width, signal_command->clip().x + signal_command->clip().width);
 }

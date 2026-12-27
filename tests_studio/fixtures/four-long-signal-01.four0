@@ -1,0 +1,5 @@
+Fourier analysis for V(/POWER_AMPLIFIER/LINE-OUT):
+  No. Harmonics: 2, THD: 4.073000e+00, Gridsize: 200, Interpolation Type: Cubic Spline
+    Harmonic       Frequency       Magnitude           Phase       Norm. Mag     Norm. Phase
+           0    0.000000e+00    7.783232e-02    0.000000e+00    0.000000e+00    0.000000e+00
+           1    1.000000e+03    5.000000e+00    0.000000e+00    1.000000e+00    0.000000e+00

@@ -588,7 +588,7 @@ void studio::FourierResultsView::paint_layer(albor::RenderContext& context, cons
         // the band carries the signal, its step, its THD and the analysis settings
         context.draw_rect(albor::Rect::from_origin_size(albor::Point{.x = 0.0f, .y = top}, albor::Size{.width = width, .height = BLOCK_HEIGHT}), albor::Paint{.fill = face});
         // the signal names the block on its leading edge
-        draw_left(context, table.signal, TABLE_PADDING, edges.harmonic_right, top + BLOCK_TITLE_HEIGHT * 0.5f, ink);
+        draw_left(context, table.signal, TABLE_PADDING, edges.phase_right, top + BLOCK_TITLE_HEIGHT * 0.5f, ink);
         // the THD closes the signal line on its trailing edge
         draw_right(context, "THD: " + table.thd, edges.phase_right, edges.right, top + BLOCK_TITLE_HEIGHT * 0.5f, quiet);
         // the settings line names what the analysis did

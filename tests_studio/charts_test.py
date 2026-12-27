@@ -629,6 +629,34 @@ class ChartsPanelChecks(unittest.TestCase):
             expect(app.get_by_id("fourier_block_0_row_4")).to_exist()
             expect(app.get_by_id("fourier_block_0_row_5")).not_().to_exist()
 
+    def test_a_fourier_output_shows_a_long_signal_name_in_full(self) -> None:
+        # arrange: a Fourier analysis output whose block carries a hierarchical signal name
+        dataset = Path(__file__).resolve().parent / "fixtures" / "four-long-signal-01.four0"
+        with TestSession(launch(args=["--dataset", str(dataset)], env={"XYCE_STUDIO_APPEARANCE": "light"}), self.id()) as app:
+            # assert: the results table opens with the full signal name in its block heading
+            table = app.get_by_id("fourier_results_view")
+            table.wait_for_exists()
+            expect(table).to_have_name("Fourier results: FOUR: 1000 Hz")
+            expect(app.get_by_id("fourier_block_0")).to_have_name("V(/POWER_AMPLIFIER/LINE-OUT)  -  THD: 4.073 %")
+            expect(app.get_by_id("fourier_block_0_row_1")).to_have_name("Harmonic 1, 1.000000e+03 Hz, 5.000000e+00, 0.000000e+00 deg, normalized 1.000000e+00, 0.000000e+00 deg")
+            if Image is not None:
+                # arrange: the table settles before the frame is captured
+                time.sleep(0.3)
+                # act: capture the frame the table settled on
+                image = Image.open(io.BytesIO(app.client().screenshot())).convert("RGB")
+                # arrange: the toolbar spans the window, so its width gives the capture scale
+                scale = image.width / app.get_by_id("main_toolbar").bounds()["width"]
+                # arrange: the block header signal line sits under the title band, past the Harmonic column edge
+                bounds = table.bounds()
+                left = round((bounds["x"] + 96.0) * scale)
+                right = round((bounds["x"] + 220.0) * scale)
+                top = round((bounds["y"] + 48.0) * scale)
+                bottom = round((bounds["y"] + 68.0) * scale)
+                # act: crop the continuation of the signal name past the old Harmonic column clip
+                crop = image.crop((left, top, right, bottom)).convert("L")
+                # assert: the full signal name paints glyphs beyond the Harmonic column
+                self.assertLess(min(crop.getdata()), 150)
+
     def test_the_fourier_table_yields_the_body_to_the_netlist_tab(self) -> None:
         # arrange: start on the Fourier results table through the dataset argument
         dataset = Path(__file__).resolve().parent / "fixtures" / "four-simple-01.four0"
