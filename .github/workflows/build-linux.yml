@@ -70,7 +70,7 @@ jobs:
       - name: platform setup
         if: matrix.enable
         run: |
-          sudo apt-get update && sudo apt-get install -y ccache autoconf autoconf-archive automake libtool libltdl-dev \
+          sudo apt-get update && sudo apt-get install -y binutils ccache autoconf autoconf-archive automake libtool libltdl-dev \
           pkg-config libexpat1-dev libfontconfig1-dev libfreetype-dev \
           libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev \
           libvulkan-dev libpango1.0-dev libcairo2-dev libdbus-1-dev \
