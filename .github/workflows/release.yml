@@ -540,12 +540,13 @@ jobs:
           done
           for binary in artifacts/windows/xyce-studio*.exe artifacts/windows/*.dll; do
             [ -f "$binary" ] || continue
-            binary_imports=$(objdump -p "$binary" 2>/dev/null | awk '/DLL Name:/ {print $3}' | sort -u)
-            if [ -z "$binary_imports" ]; then
-              echo "::error::could not read PE imports from $(basename "$binary")"
+            if ! binary_header=$(objdump -p "$binary" 2>/dev/null) || ! grep -Fq 'PE32' <<< "$binary_header"; then
+              echo "::error::could not read PE header from $(basename "$binary")"
               fail=1
               continue
             fi
+            # data-only PE images (e.g. the ICU data DLL) legitimately have no imports
+            binary_imports=$(printf '%s\n' "$binary_header" | awk '/DLL Name:/ {print $3}' | sort -u)
             while read -r import; do
               [ -n "$import" ] || continue
               key=$(printf '%s' "$import" | tr '[:upper:]' '[:lower:]')
