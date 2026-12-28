@@ -109,9 +109,7 @@ The client tests use a fake loopback server; the real bridge is covered by the
 ```
 
 The result is written to `dist/`. The executable defaults to
-`.build-debug/xyce-studio` and can be overridden as the second argument. The
-KiCad probe helper defaults to `.build-debug/xyce-studio-probe`; set
-`PROBE_EXECUTABLE` and `PROBE_ENTRYPOINT_NAME` when packaging release artifacts.
+`.build-debug/xyce-studio` and can be overridden as the second argument.
 
 ## Building this documentation site
 

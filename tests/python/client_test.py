@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from xyce_studio import BridgeError, list_apps, load_dataset, measure, plot
+from xyce_studio import BridgeError, list_apps, load_dataset
 
 
 class FakeBridgeHandler(BaseHTTPRequestHandler):
@@ -30,34 +30,6 @@ class FakeBridgeHandler(BaseHTTPRequestHandler):
     busy_once = False
 
     malformed_health = False
-
-    measure_response: dict = {}
-
-    plot_response: dict = {}
-
-    last_post: tuple = ()
-
-    measure_stale_once = False
-
-    def do_POST(self) -> None:
-        # the path and query the request names
-        parsed = urllib.parse.urlsplit(self.path)
-        # read the JSON body the command carries
-        length = int(self.headers.get("Content-Length", "0"))
-        body = json.loads(self.rfile.read(length).decode("utf-8"))
-        # record the request so the test can inspect the token and body
-        FakeBridgeHandler.last_post = (parsed.path, body, self.headers.get("Authorization"))
-        # a request without the bearer token is refused
-        if self.headers.get("Authorization") != f"Bearer {FakeBridgeHandler.token}":
-            self._send_json(401, {"error": "unauthorized"})
-            return
-        # the chart creation route
-        segments = [segment for segment in parsed.path.split("/") if segment]
-        if len(segments) == 6 and segments[0:2] == ["v1", "windows"] and segments[3] == "datasets" and segments[5] == "charts":
-            self._send_json(200, FakeBridgeHandler.plot_response)
-            return
-        # an unknown route names nothing
-        self._send_json(404, {"error": "not found"})
 
     def do_GET(self) -> None:
         # the path and query the request names
@@ -83,7 +55,7 @@ class FakeBridgeHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
                 return
-            self._send_json(200, {"status": "ok", "protocol": 1, "features": ["measure", "charts"]})
+            self._send_json(200, {"status": "ok", "protocol": 1})
             return
         # the first window listing reports a busy ui thread
         if FakeBridgeHandler.busy_once and segments == ["v1", "windows"]:
@@ -101,16 +73,6 @@ class FakeBridgeHandler(BaseHTTPRequestHandler):
         # the Fourier route names the tables
         if len(segments) == 6 and segments[0:2] == ["v1", "windows"] and segments[5] == "fourier":
             self._send_json(200, {"tables": FakeBridgeHandler.fourier})
-            return
-        # the measure route returns the configured measurement
-        if len(segments) == 6 and segments[0:2] == ["v1", "windows"] and segments[5] == "measure":
-            # simulate one rerun while the client measures an old revision
-            if FakeBridgeHandler.measure_stale_once and query.get("revision") == "1":
-                FakeBridgeHandler.measure_stale_once = False
-                FakeBridgeHandler.descriptor["revision"] = 2
-                self._send_json(409, {"error": "revision changed"}, {"X-Xyce-Revision": "2"})
-                return
-            self._send_json(200, FakeBridgeHandler.measure_response)
             return
         # the array route slices the requested chunk
         if len(segments) == 7 and segments[0:2] == ["v1", "windows"] and segments[5] == "arrays":
@@ -179,10 +141,6 @@ class XyceStudioClientChecks(unittest.TestCase):
         FakeBridgeHandler.busy_once = False
         FakeBridgeHandler.malformed_health = False
         FakeBridgeHandler.fourier = []
-        FakeBridgeHandler.measure_response = {}
-        FakeBridgeHandler.plot_response = {}
-        FakeBridgeHandler.last_post = ()
-        FakeBridgeHandler.measure_stale_once = False
         # publish the discovery record the client reads
         record = {"protocol": 1, "endpoint": f"http://127.0.0.1:{self.server.server_port}", "token": "test-token", "pid": 1234}
         Path(self.directory.name, "1234.json").write_text(json.dumps(record), encoding="utf-8")
@@ -268,59 +226,6 @@ class XyceStudioClientChecks(unittest.TestCase):
         dataset = load_dataset()
         # assert: the retry returns the new revision
         self.assertEqual(dataset.revision, 2)
-
-    def test_measure_queries_the_dataset_measure_route(self) -> None:
-        # arrange: a dataset descriptor and a configured measurement answer
-        FakeBridgeHandler.descriptor = {"id": 1, "title": "tran", "kind": "xy", "plot_type": "TRANSIENT", "abscissa_scale": "LINEAR", "is_complex": False, "revision": 4, "source": {"file": "", "temp": False}, "step_info": {"count": 1, "keys": [], "values": []}, "abscissa": {"key": "abscissa", "name": "time", "unit": "s", "dtype": "float64", "samples": 1, "steps": [{"start": 0, "end": 1}]}, "expressions": [{"key": "signal_0000", "name": "V(out)", "unit": "V", "dtype": "float64", "complex": False, "samples": 1, "steps": [{"start": 0, "end": 1}]}], "charts": [], "fourier_available": False}
-        FakeBridgeHandler.measure_response = {"expression": "V(out)", "operation": "rms", "value": 2.5, "unit": "V", "formatted": "2.5 V", "analysis": "TRANSIENT", "dataset": 1, "revision": 4, "step": None, "range": {"from": None, "to": None}}
-        # act: request a measurement through the module helper
-        result = measure("V(out) * 2", operation="rms", step=0, from_value=0.0, to=2.0)
-        # assert: the response decodes and the route receives the encoded parameters
-        self.assertEqual(result["value"], 2.5)
-        self.assertEqual(result["unit"], "V")
-        path, query, authorization = FakeBridgeHandler.requests[-1]
-        self.assertEqual(path, "/v1/windows/1/datasets/1/measure")
-        self.assertEqual(query["expression"], "V(out) * 2")
-        self.assertEqual(query["operation"], "rms")
-        self.assertEqual(query["step"], "0")
-        self.assertEqual(query["from"], "0.0")
-        self.assertEqual(query["to"], "2.0")
-        self.assertEqual(query["revision"], "4")
-        self.assertEqual(authorization, "Bearer test-token")
-
-    def test_measure_retries_a_stale_revision_once_and_propagates_a_pinned_conflict(self) -> None:
-        # arrange: a dataset descriptor and a simulated rerun during the measurement
-        FakeBridgeHandler.descriptor = {"id": 1, "title": "tran", "kind": "xy", "plot_type": "TRANSIENT", "abscissa_scale": "LINEAR", "is_complex": False, "revision": 1, "source": {"file": "", "temp": False}, "step_info": {"count": 1, "keys": [], "values": []}, "abscissa": {"key": "abscissa", "name": "time", "unit": "s", "dtype": "float64", "samples": 1, "steps": [{"start": 0, "end": 1}]}, "expressions": [{"key": "signal_0000", "name": "V(out)", "unit": "V", "dtype": "float64", "complex": False, "samples": 1, "steps": [{"start": 0, "end": 1}]}], "charts": [], "fourier_available": False}
-        FakeBridgeHandler.measure_stale_once = True
-        FakeBridgeHandler.measure_response = {"expression": "V(out)", "operation": "rms", "value": 3.0, "unit": "V", "formatted": "3.0 V", "analysis": "TRANSIENT", "dataset": 1, "revision": 2, "step": None, "range": {"from": None, "to": None}}
-        # act: measure without pinning the revision
-        result = measure("V(out)")
-        # assert: the stale revision was refreshed and retried once
-        self.assertEqual(result["value"], 3.0)
-        self.assertEqual(result["revision"], 2)
-        # arrange: another rerun while the caller pins the old revision
-        FakeBridgeHandler.descriptor["revision"] = 1
-        FakeBridgeHandler.measure_stale_once = True
-        # act / assert: a pinned revision reports the conflict
-        with self.assertRaises(BridgeError) as conflict:
-            measure("V(out)", revision=1)
-        self.assertEqual(conflict.exception.status, 409)
-        # act / assert: the app advertises its command features
-        self.assertEqual(list_apps()[0].features(), ["measure", "charts"])
-
-    def test_plot_posts_the_chart_command(self) -> None:
-        # arrange: a dataset descriptor and a configured chart answer
-        FakeBridgeHandler.descriptor = {"id": 1, "title": "tran", "kind": "xy", "plot_type": "TRANSIENT", "abscissa_scale": "LINEAR", "is_complex": False, "revision": 4, "source": {"file": "", "temp": False}, "step_info": {"count": 1, "keys": [], "values": []}, "abscissa": {"key": "abscissa", "name": "time", "unit": "s", "dtype": "float64", "samples": 1, "steps": [{"start": 0, "end": 1}]}, "expressions": [{"key": "signal_0000", "name": "V(out)", "unit": "V", "dtype": "float64", "complex": False, "samples": 1, "steps": [{"start": 0, "end": 1}]}], "charts": [], "fourier_available": False}
-        FakeBridgeHandler.plot_response = {"chart": {"index": 2, "kind": "xy", "expressions": ["V(out) * 2"], "steps": [], "zoom": {"left": -1, "top": -1, "right": -1, "bottom": -1}}}
-        # act: request a new chart through the module helper
-        result = plot(["V(out) * 2"])
-        # assert: the command carries the encoded dataset and expression body
-        self.assertEqual(result["index"], 2)
-        self.assertEqual(result["expressions"], ["V(out) * 2"])
-        path, body, authorization = FakeBridgeHandler.last_post
-        self.assertEqual(path, "/v1/windows/1/datasets/1/charts")
-        self.assertEqual(body, {"expressions": ["V(out) * 2"], "mode": "add", "revision": 4})
-        self.assertEqual(authorization, "Bearer test-token")
 
     def test_ignores_a_stale_discovery_record(self) -> None:
         # arrange: a record that names no live bridge

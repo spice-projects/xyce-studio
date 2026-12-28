@@ -146,16 +146,13 @@ enable_testing()
 
 add_subdirectory(core)
 add_subdirectory(studio)
-add_subdirectory(probe)
 
 if(XYCE_BUILD_TESTS)
     add_subdirectory(tests)
 endif()
 
-# the shipping app and probe must carry no dev-only automation host, so their absence is checked rather than assumed
+# the shipping app must carry no dev-only automation host, so its absence is checked rather than assumed
 if(UNIX AND NOT ALBOR_AUTOMATION)
     add_test(NAME link-boundary
              COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/build/check-link-boundary.sh" "$<TARGET_FILE:xyce-studio>")
-    add_test(NAME link-boundary-probe
-             COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/build/check-link-boundary.sh" "$<TARGET_FILE:xyce-studio-probe>")
 endif()

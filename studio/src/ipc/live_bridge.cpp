@@ -3,14 +3,11 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
-#include <cctype>
 #include <charconv>
 #include <chrono>
-#include <cmath>
 #include <complex>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <future>
@@ -28,7 +25,6 @@
 #include <nng/supplemental/http/http.h>
 #include <spdlog/spdlog.h>
 
-#include "core/json_reader.h"
 #include "core/json_writer.h"
 #include "io/npy.h"
 #include "ipc/discovery.h"
@@ -48,7 +44,7 @@ namespace
     // the protocol version the endpoint speaks
     constexpr int PROTOCOL_VERSION = 1;
 
-    // the query parameters one request carries
+    // the query parameters one array request carries
     struct Query
     {
         // the first sample the chunk starts at
@@ -59,24 +55,6 @@ namespace
 
         // the revision the caller read from the listing
         std::optional<std::uint64_t> revision;
-
-        // the expression a measurement request names
-        std::optional<std::string> expression;
-
-        // the measurement operation a request names
-        std::optional<std::string> operation;
-
-        // the optional step index a measurement request names
-        std::optional<std::uint64_t> step;
-
-        // the optional inclusive lower abscissa bound
-        std::optional<double> from;
-
-        // the optional inclusive upper abscissa bound
-        std::optional<double> to;
-
-        // whether a parameter failed to decode or parse
-        bool malformed = false;
     };
 
     // the result of resolving the datasets of one window
@@ -181,81 +159,6 @@ namespace
         return value;
     }
 
-    // decode one percent-encoded query component
-    std::optional<std::string> decode_query_component(const std::string_view text) {
-        // decode the characters one at a time
-        std::string decoded;
-        decoded.reserve(text.size());
-        // walk the encoded text
-        for (std::size_t index = 0; index < text.size(); ++index) {
-            // read one source character
-            const char character = text[index];
-            // convert plus into a space for form-style queries
-            if (character == '+') {
-                decoded.push_back(' ');
-                continue;
-            }
-            // copy an unescaped character
-            if (character != '%') {
-                decoded.push_back(character);
-                continue;
-            }
-            // require two hexadecimal digits after the escape
-            if (index + 2 >= text.size())
-                return std::nullopt;
-            // parse the first hexadecimal digit
-            const auto hex_value = [](const char digit) -> std::optional<unsigned> {
-                // decode a decimal digit
-                if (digit >= '0' && digit <= '9')
-                    return static_cast<unsigned>(digit - '0');
-                // decode a lower hexadecimal digit
-                if (digit >= 'a' && digit <= 'f')
-                    return static_cast<unsigned>(digit - 'a' + 10);
-                // decode an upper hexadecimal digit
-                if (digit >= 'A' && digit <= 'F')
-                    return static_cast<unsigned>(digit - 'A' + 10);
-                // reject a non-hexadecimal digit
-                return std::nullopt;
-            };
-            // parse both digits
-            const std::optional<unsigned> high = hex_value(text[index + 1]);
-            const std::optional<unsigned> low = hex_value(text[index + 2]);
-            // reject an invalid escape
-            if (!high.has_value() || !low.has_value())
-                return std::nullopt;
-            // append the decoded byte
-            decoded.push_back(static_cast<char>((*high << 4) | *low));
-            // skip the consumed digits
-            index += 2;
-        }
-        // hand out the decoded text
-        return decoded;
-    }
-
-    // report whether a string carries only whitespace
-    bool is_blank(const std::string_view text) {
-        // find any non-whitespace character
-        return std::none_of(text.begin(), text.end(), [](const char character) { return std::isspace(static_cast<unsigned char>(character)) == 0; });
-    }
-
-    // parse one floating point query component
-    std::optional<double> parse_double(const std::string_view text) {
-        // an empty value names no number
-        if (text.empty())
-            return std::nullopt;
-        // copy the token for the C parser
-        const std::string owned(text);
-        // parse the complete token
-        char* end = nullptr;
-        // convert the value
-        const double value = std::strtod(owned.c_str(), &end);
-        // reject a partial or non-finite value
-        if (end == owned.c_str() || *end != '\0' || !std::isfinite(value))
-            return std::nullopt;
-        // hand out the value
-        return value;
-    }
-
     // parse the query string of one request
     Query parse_query(const std::string_view text) {
         // the query under construction
@@ -278,63 +181,23 @@ namespace
                 const std::string_view key = pair.substr(0, equals);
                 // the parameter value
                 const std::string_view value = pair.substr(equals + 1);
-                // decode string parameters and numeric values on demand
-                const std::optional<std::string> decoded = decode_query_component(value);
-                // reject a malformed escape sequence
-                if (!decoded.has_value()) {
-                    query.malformed = true;
-                }
-                // parse the known parameters
-                else if (key == "offset") {
+                // the offset starts the chunk
+                if (key == "offset") {
                     // keep a valid offset
-                    if (const std::optional<std::uint64_t> parsed = parse_unsigned(*decoded); parsed.has_value())
+                    if (const std::optional<std::uint64_t> parsed = parse_unsigned(value); parsed.has_value())
                         query.offset = *parsed;
                 }
                 // the count limits the chunk
                 else if (key == "count") {
                     // keep a valid count
-                    if (const std::optional<std::uint64_t> parsed = parse_unsigned(*decoded); parsed.has_value())
+                    if (const std::optional<std::uint64_t> parsed = parse_unsigned(value); parsed.has_value())
                         query.count = *parsed;
                 }
                 // the revision ties the request to the listing
                 else if (key == "revision") {
                     // keep a valid revision
-                    if (const std::optional<std::uint64_t> parsed = parse_unsigned(*decoded); parsed.has_value())
+                    if (const std::optional<std::uint64_t> parsed = parse_unsigned(value); parsed.has_value())
                         query.revision = *parsed;
-                    else
-                        query.malformed = true;
-                }
-                // the expression names the measurement expression
-                else if (key == "expression") {
-                    query.expression = *decoded;
-                }
-                // the operation names the measurement reduction
-                else if (key == "operation") {
-                    query.operation = *decoded;
-                }
-                // the step selects one sweep step
-                else if (key == "step") {
-                    // keep a valid step
-                    if (const std::optional<std::uint64_t> parsed = parse_unsigned(*decoded); parsed.has_value())
-                        query.step = *parsed;
-                    else
-                        query.malformed = true;
-                }
-                // the lower range bound filters samples
-                else if (key == "from") {
-                    // keep a valid bound
-                    if (const std::optional<double> parsed = parse_double(*decoded); parsed.has_value())
-                        query.from = *parsed;
-                    else
-                        query.malformed = true;
-                }
-                // the upper range bound filters samples
-                else if (key == "to") {
-                    // keep a valid bound
-                    if (const std::optional<double> parsed = parse_double(*decoded); parsed.has_value())
-                        query.to = *parsed;
-                    else
-                        query.malformed = true;
                 }
             }
             // the last pair ends the walk
@@ -591,10 +454,8 @@ namespace studio
                 nng_url_free(url);
                 return false;
             }
-            // every route inspects the method itself so POST commands reach the router
-            (void)nng_http_handler_set_method(handler, nullptr);
-            // collect bounded request bodies for the chart command
-            (void)nng_http_handler_collect_body(handler, true, 1024 * 1024);
+            // every route is a read-only get
+            (void)nng_http_handler_set_method(handler, "GET");
             // the handler serves every child path under the prefix
             (void)nng_http_handler_set_tree(handler);
             // the handler keeps the implementation alive while a request runs
@@ -738,7 +599,6 @@ namespace studio
                     LiveWindowInfo info;
                     info.id = window->live_window_id();
                     info.title = window->live_window_title();
-                    info.project_path = window->live_project_path();
                     info.dataset_count = window->live_datasets().size();
                     info.active_dataset = window->live_active_dataset();
                     result.push_back(std::move(info));
@@ -808,50 +668,6 @@ namespace studio
             }
             // hand out the task result
             return *listed;
-        }
-
-        // measure one expression on one dataset
-        std::optional<LiveMeasureResult> measure(const std::uint64_t window_id, const LiveMeasureRequest& request) {
-            // run the measurement on the ui thread
-            return on_ui<LiveMeasureResult>([this, window_id, request] {
-                // the result for a missing window
-                LiveMeasureResult result;
-                result.status = LiveMeasureResult::Status::NotFound;
-                result.message = "window not found";
-                // find the target window
-                for (LiveWindow* window : m_windows()) {
-                    // skip a vanished or non-matching window
-                    if (window == nullptr || window->live_window_id() != window_id)
-                        continue;
-                    // measure through the matching window
-                    result = window->live_measure(request);
-                    break;
-                }
-                // hand out the result
-                return result;
-            });
-        }
-
-        // add one chart to one dataset
-        std::optional<LivePlotResult> plot(const std::uint64_t window_id, const LivePlotRequest& request) {
-            // run the chart command on the ui thread
-            return on_ui<LivePlotResult>([this, window_id, request] {
-                // the result for a missing window
-                LivePlotResult result;
-                result.status = LivePlotResult::Status::NotFound;
-                result.message = "window not found";
-                // find the target window
-                for (LiveWindow* window : m_windows()) {
-                    // skip a vanished or non-matching window
-                    if (window == nullptr || window->live_window_id() != window_id)
-                        continue;
-                    // create the chart through the matching window
-                    result = window->live_plot(request);
-                    break;
-                }
-                // hand out the result
-                return result;
-            });
         }
 
         // materialize one dataset at the revision the client read
@@ -1037,11 +853,11 @@ namespace studio
 
         // serve one request
         nng_http_res* serve(nng_http_req* request) {
-            // read the request method
+            // every route is read-only
             const char* method = nng_http_req_get_method(request);
-            // classify the supported methods
-            const bool is_get = method != nullptr && std::strcmp(method, "GET") == 0;
-            const bool is_post = method != nullptr && std::strcmp(method, "POST") == 0;
+            // a mutating method is refused
+            if (method == nullptr || std::strcmp(method, "GET") != 0)
+                return error_response(NNG_HTTP_STATUS_METHOD_NOT_ALLOWED, "method not allowed");
             // the bearer token the request must carry
             const char* authorization = nng_http_req_get_header(request, "Authorization");
             // the header the server accepts
@@ -1064,30 +880,18 @@ namespace studio
                 return error_response(NNG_HTTP_STATUS_NOT_FOUND, "not found");
             // the health route proves the token and the protocol
             if (segments.size() == 2 && segments[1] == "health") {
-                // reject other methods on the health route
-                if (!is_get)
-                    return error_response(NNG_HTTP_STATUS_METHOD_NOT_ALLOWED, "method not allowed");
                 // build the health document
                 JsonWriter writer;
                 writer.begin_object();
                 writer.key("status").string("ok");
                 writer.key("protocol").integer(PROTOCOL_VERSION);
-                writer.key("features").begin_array();
-                writer.string("measure");
-                writer.string("charts");
-                writer.end_array();
                 writer.end_object();
                 // hand out the document
                 return json_response(writer.text());
             }
             // the window listing route
-            if (segments.size() == 2 && segments[1] == "windows") {
-                // reject other methods on the window listing
-                if (!is_get)
-                    return error_response(NNG_HTTP_STATUS_METHOD_NOT_ALLOWED, "method not allowed");
-                // serve the window listing
+            if (segments.size() == 2 && segments[1] == "windows")
                 return serve_windows();
-            }
             // every remaining route names a window
             if (segments.size() < 4 || segments[1] != "windows" || segments[3] != "datasets")
                 return error_response(NNG_HTTP_STATUS_NOT_FOUND, "not found");
@@ -1097,50 +901,19 @@ namespace studio
             if (!window.has_value())
                 return error_response(NNG_HTTP_STATUS_BAD_REQUEST, "invalid window");
             // the dataset listing route
-            if (segments.size() == 4) {
-                // reject other methods on the dataset listing
-                if (!is_get)
-                    return error_response(NNG_HTTP_STATUS_METHOD_NOT_ALLOWED, "method not allowed");
-                // serve the dataset listing
+            if (segments.size() == 4)
                 return serve_datasets(*window);
-            }
             // the dataset the route names
             const std::optional<std::uint64_t> dataset = parse_unsigned(segments[4]);
             // a malformed dataset names no route
             if (!dataset.has_value() || *dataset > static_cast<std::uint64_t>(std::numeric_limits<int>::max()))
                 return error_response(NNG_HTTP_STATUS_BAD_REQUEST, "invalid dataset");
             // the Fourier route
-            if (segments.size() == 6 && segments[5] == "fourier") {
-                // reject other methods on the Fourier route
-                if (!is_get)
-                    return error_response(NNG_HTTP_STATUS_METHOD_NOT_ALLOWED, "method not allowed");
-                // serve the Fourier tables
+            if (segments.size() == 6 && segments[5] == "fourier")
                 return serve_fourier(*window, static_cast<int>(*dataset));
-            }
-            // the measurement route
-            if (segments.size() == 6 && segments[5] == "measure") {
-                // reject other methods on the measurement route
-                if (!is_get)
-                    return error_response(NNG_HTTP_STATUS_METHOD_NOT_ALLOWED, "method not allowed");
-                // serve the measurement query
-                return serve_measure(*window, static_cast<int>(*dataset), parse_query(query_text));
-            }
-            // the chart creation route
-            if (segments.size() == 6 && segments[5] == "charts") {
-                // reject other methods on the chart route
-                if (!is_post)
-                    return error_response(NNG_HTTP_STATUS_METHOD_NOT_ALLOWED, "method not allowed");
-                // serve the chart creation command
-                return serve_chart(request, *window, static_cast<int>(*dataset));
-            }
             // the array route
-            if (segments.size() == 7 && segments[5] == "arrays") {
-                // reject other methods on the array route
-                if (!is_get)
-                    return error_response(NNG_HTTP_STATUS_METHOD_NOT_ALLOWED, "method not allowed");
-                // serve the array chunk
+            if (segments.size() == 7 && segments[5] == "arrays")
                 return serve_array(*window, static_cast<int>(*dataset), segments[6], parse_query(query_text));
-            }
             // an unknown route
             return error_response(NNG_HTTP_STATUS_NOT_FOUND, "not found");
         }
@@ -1161,7 +934,6 @@ namespace studio
                 writer.begin_object();
                 writer.key("id").unsigned_integer(window.id);
                 writer.key("title").string(window.title);
-                writer.key("project_path").string(window.project_path);
                 writer.key("datasets").unsigned_integer(window.dataset_count);
                 writer.key("active_dataset").integer(window.active_dataset);
                 writer.end_object();
@@ -1211,180 +983,6 @@ namespace studio
             write_fourier_tables(writer, listed.tables);
             writer.end_object();
             // hand out the document
-            return json_response(writer.text());
-        }
-
-        // serve one measurement query
-        nng_http_res* serve_measure(const std::uint64_t window_id, const int dataset_id, const Query& query) {
-            // reject malformed query parameters
-            if (query.malformed)
-                return error_response(NNG_HTTP_STATUS_BAD_REQUEST, "invalid query parameter", "invalid_request");
-            // require a non-blank measurement expression
-            if (!query.expression.has_value() || is_blank(*query.expression))
-                return error_response(NNG_HTTP_STATUS_BAD_REQUEST, "expression required", "invalid_request");
-            // build the measurement request
-            LiveMeasureRequest request;
-            request.dataset_id = dataset_id;
-            request.expression = *query.expression;
-            request.operation = query.operation.value_or("rms");
-            request.revision = query.revision;
-            if (query.step.has_value())
-                request.step = static_cast<std::size_t>(*query.step);
-            request.from = query.from;
-            request.to = query.to;
-            // execute the measurement on the ui thread
-            const std::optional<LiveMeasureResult> result = measure(window_id, request);
-            // report a busy ui thread
-            if (!result.has_value())
-                return error_response(NNG_HTTP_STATUS_SERVICE_UNAVAILABLE, "ui thread unavailable");
-            // report stale revisions with the current revision header
-            if (result->status == LiveMeasureResult::Status::Stale) {
-                // build the conflict response
-                nng_http_res* response = error_response(NNG_HTTP_STATUS_CONFLICT, result->message, "stale_revision");
-                // tell the client the revision it must read
-                const std::string revision = std::to_string(result->revision);
-                (void)nng_http_res_set_header(response, "X-Xyce-Revision", revision.c_str());
-                // hand out the conflict
-                return response;
-            }
-            // map every failure status
-            if (result->status == LiveMeasureResult::Status::NotFound)
-                return error_response(NNG_HTTP_STATUS_NOT_FOUND, result->message, "not_found");
-            // map an invalid expression
-            if (result->status == LiveMeasureResult::Status::InvalidExpression)
-                return error_response(NNG_HTTP_STATUS_NOT_FOUND, result->message, "expression_not_found");
-            // map an unsupported operation
-            if (result->status == LiveMeasureResult::Status::UnsupportedOperation)
-                return error_response(NNG_HTTP_STATUS_BAD_REQUEST, result->message, "unsupported_operation");
-            // map a failed measurement
-            if (result->status == LiveMeasureResult::Status::Failed)
-                return error_response(NNG_HTTP_STATUS_BAD_REQUEST, result->message, "measurement_failed");
-            // build the successful measurement document
-            JsonWriter writer;
-            writer.begin_object();
-            writer.key("expression").string(result->expression);
-            writer.key("operation").string(result->operation);
-            writer.key("value").number(result->value);
-            writer.key("unit").string(result->unit);
-            writer.key("formatted").string(result->formatted);
-            writer.key("analysis").string(result->analysis);
-            writer.key("dataset").integer(dataset_id);
-            writer.key("revision").unsigned_integer(result->revision);
-            if (query.step.has_value())
-                writer.key("step").unsigned_integer(*query.step);
-            else
-                writer.key("step").null();
-            writer.key("range").begin_object();
-            if (result->from.has_value())
-                writer.key("from").number(*result->from);
-            else
-                writer.key("from").null();
-            if (result->to.has_value())
-                writer.key("to").number(*result->to);
-            else
-                writer.key("to").null();
-            writer.end_object();
-            writer.end_object();
-            // hand out the measurement
-            return json_response(writer.text());
-        }
-
-        // serve one chart creation command
-        nng_http_res* serve_chart(nng_http_req* request, const std::uint64_t window_id, const int dataset_id) {
-            // read the request body
-            void* data = nullptr;
-            size_t size = 0;
-            nng_http_req_get_data(request, &data, &size);
-            // copy the body text
-            const std::string body = data != nullptr && size > 0 ? std::string(static_cast<const char*>(data), size) : std::string{};
-            // parse the JSON request
-            std::string parse_error;
-            const std::optional<JsonValue> document = parse_json(body, &parse_error);
-            // reject a malformed request document
-            if (!document.has_value() || !document->is_object())
-                return error_response(NNG_HTTP_STATUS_BAD_REQUEST, "invalid JSON request", "invalid_request");
-            // require the expressions array
-            const JsonValue* expressions = document->find("expressions");
-            // reject a missing, empty or non-array field
-            if (expressions == nullptr || !expressions->is_array() || expressions->array().empty())
-                return error_response(NNG_HTTP_STATUS_BAD_REQUEST, "expressions array required", "invalid_request");
-            // build the plot request
-            LivePlotRequest plot_request;
-            plot_request.dataset_id = dataset_id;
-            // read every expression string
-            for (const JsonValue& expression : expressions->array()) {
-                // reject a non-string or blank expression
-                if (!expression.is_string() || is_blank(expression.string()))
-                    return error_response(NNG_HTTP_STATUS_BAD_REQUEST, "expressions must be non-empty strings", "invalid_request");
-                // keep the expression
-                plot_request.expressions.push_back(expression.string());
-            }
-            // read the optional mode
-            if (const JsonValue* mode = document->find("mode"); mode != nullptr) {
-                // reject a non-string mode
-                if (!mode->is_string())
-                    return error_response(NNG_HTTP_STATUS_BAD_REQUEST, "mode must be a string", "invalid_request");
-                // keep the requested mode
-                plot_request.mode = mode->string();
-            }
-            // read the optional revision
-            if (const JsonValue* revision = document->find("revision"); revision != nullptr) {
-                // reject a non-numeric revision
-                if (!revision->is_number() || revision->number() < 0.0 || std::floor(revision->number()) != revision->number())
-                    return error_response(NNG_HTTP_STATUS_BAD_REQUEST, "revision must be an integer", "invalid_request");
-                // keep the expected revision
-                plot_request.revision = static_cast<std::uint64_t>(revision->number());
-            }
-            // execute the chart command on the ui thread
-            const std::optional<LivePlotResult> result = plot(window_id, plot_request);
-            // report a busy ui thread
-            if (!result.has_value())
-                return error_response(NNG_HTTP_STATUS_SERVICE_UNAVAILABLE, "ui thread unavailable");
-            // report stale revisions with the current revision header
-            if (result->status == LivePlotResult::Status::Stale) {
-                // build the conflict response
-                nng_http_res* response = error_response(NNG_HTTP_STATUS_CONFLICT, result->message, "stale_revision");
-                // tell the client the revision it must read
-                const std::string revision = std::to_string(result->revision);
-                (void)nng_http_res_set_header(response, "X-Xyce-Revision", revision.c_str());
-                // hand out the conflict
-                return response;
-            }
-            // map every failure status
-            if (result->status == LivePlotResult::Status::NotFound)
-                return error_response(NNG_HTTP_STATUS_NOT_FOUND, result->message, "not_found");
-            // map an invalid expression
-            if (result->status == LivePlotResult::Status::InvalidExpression)
-                return error_response(NNG_HTTP_STATUS_NOT_FOUND, result->message, "expression_not_found");
-            // map an unsupported operation
-            if (result->status == LivePlotResult::Status::UnsupportedOperation)
-                return error_response(NNG_HTTP_STATUS_BAD_REQUEST, result->message, "unsupported_operation");
-            // map a failed chart command
-            if (result->status == LivePlotResult::Status::Failed)
-                return error_response(NNG_HTTP_STATUS_BAD_REQUEST, result->message, "chart_failed");
-            // build the successful chart document
-            JsonWriter writer;
-            writer.begin_object();
-            writer.key("chart").begin_object();
-            writer.key("index").unsigned_integer(result->chart_index);
-            writer.key("kind").string(chart_kind_name(result->chart.kind));
-            writer.key("expressions").begin_array();
-            for (const std::string& expression : result->chart.expressions)
-                writer.string(expression);
-            writer.end_array();
-            writer.key("steps").begin_array();
-            for (const std::size_t step : result->chart.steps)
-                writer.unsigned_integer(step);
-            writer.end_array();
-            writer.key("zoom").begin_object();
-            writer.key("left").number(result->chart.zoom.left);
-            writer.key("top").number(result->chart.zoom.top);
-            writer.key("right").number(result->chart.zoom.right);
-            writer.key("bottom").number(result->chart.zoom.bottom);
-            writer.end_object();
-            writer.end_object();
-            writer.end_object();
-            // hand out the created chart
             return json_response(writer.text());
         }
 
@@ -1564,13 +1162,11 @@ namespace studio
         }
 
         // build a json error response
-        static nng_http_res* error_response(const std::uint16_t status, const std::string& message, const std::string& code = {}) {
+        static nng_http_res* error_response(const std::uint16_t status, const std::string& message) {
             // build the error document
             JsonWriter writer;
             writer.begin_object();
             writer.key("error").string(message);
-            if (!code.empty())
-                writer.key("code").string(code);
             writer.end_object();
             // hand out the response
             return make_response(status, writer.text(), "application/json");

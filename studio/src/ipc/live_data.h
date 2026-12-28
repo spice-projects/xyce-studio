@@ -66,9 +66,6 @@ namespace studio
 
         // the dataset the window shows, or -1 when it shows the netlist
         int active_dataset = -1;
-
-        // the schematic project directory the window serves, empty standalone
-        std::string project_path;
     };
 
     // one array a dataset exposes through the bridge
@@ -180,124 +177,6 @@ namespace studio
         std::vector<fourier::SignalTable> fourier_tables;
     };
 
-    // one measurement query against a dataset
-    struct LiveMeasureRequest
-    {
-        // the target dataset identity
-        int dataset_id = 0;
-
-        // the Xyce expression to measure
-        std::string expression;
-
-        // the measurement operation
-        std::string operation;
-
-        // the optional expected dataset revision
-        std::optional<std::uint64_t> revision;
-
-        // the optional step index
-        std::optional<std::size_t> step;
-
-        // the optional inclusive lower abscissa bound
-        std::optional<double> from;
-
-        // the optional inclusive upper abscissa bound
-        std::optional<double> to;
-    };
-
-    // one measurement response from a dataset
-    struct LiveMeasureResult
-    {
-        // the outcome of the query
-        enum class Status
-        {
-            Ok,
-            NotFound,
-            Stale,
-            InvalidExpression,
-            UnsupportedOperation,
-            Failed
-        };
-
-        // the outcome the query produced
-        Status status = Status::Failed;
-
-        // the current dataset revision
-        std::uint64_t revision = 0;
-
-        // the failure diagnostic
-        std::string message;
-
-        // the measured expression
-        std::string expression;
-
-        // the performed operation
-        std::string operation;
-
-        // the numeric value
-        double value = 0.0;
-
-        // the inferred unit
-        std::string unit;
-
-        // the formatted value with unit
-        std::string formatted;
-
-        // the analysis type name
-        std::string analysis;
-
-        // the inclusive range the query carried
-        std::optional<double> from;
-
-        std::optional<double> to;
-    };
-
-    // one chart creation request against a dataset
-    struct LivePlotRequest
-    {
-        // the target dataset identity
-        int dataset_id = 0;
-
-        // the expressions to plot
-        std::vector<std::string> expressions;
-
-        // the requested chart mode
-        std::string mode = "add";
-
-        // the optional expected dataset revision
-        std::optional<std::uint64_t> revision;
-    };
-
-    // one chart creation response from a dataset
-    struct LivePlotResult
-    {
-        // the outcome of the command
-        enum class Status
-        {
-            Ok,
-            NotFound,
-            Stale,
-            InvalidExpression,
-            UnsupportedOperation,
-            Failed
-        };
-
-        // the outcome the command produced
-        Status status = Status::Failed;
-
-        // the current dataset revision
-        std::uint64_t revision = 0;
-
-        // the failure diagnostic
-        std::string message;
-
-        // the chart index the command created
-        std::size_t chart_index = 0;
-
-        // the chart state the command created
-        LiveChartState chart;
-    };
-
     // one live shell window as the bridge reads it, always on the ui thread
     class LiveWindow
     {
@@ -309,9 +188,6 @@ namespace studio
 
         // hand out the title the window presents in the bridge listing
         [[nodiscard]] virtual std::string live_window_title() const = 0;
-
-        // hand out the schematic project directory the window serves
-        [[nodiscard]] virtual std::string live_project_path() const { return {}; }
 
         // hand out every dataset the window currently shows
         [[nodiscard]] virtual std::vector<LiveDatasetDescriptor> live_datasets() const = 0;
@@ -327,23 +203,5 @@ namespace studio
 
         // hand out the Fourier tables of one dataset
         [[nodiscard]] virtual std::optional<std::vector<fourier::SignalTable>> live_fourier_tables(int dataset_id) const = 0;
-
-        // measure one expression on one dataset
-        [[nodiscard]] virtual LiveMeasureResult live_measure(const LiveMeasureRequest&) {
-            // report the unsupported path
-            LiveMeasureResult result;
-            result.status = LiveMeasureResult::Status::UnsupportedOperation;
-            result.message = "measurement is not supported";
-            return result;
-        }
-
-        // add one chart to one dataset
-        [[nodiscard]] virtual LivePlotResult live_plot(const LivePlotRequest&) {
-            // report the unsupported path
-            LivePlotResult result;
-            result.status = LivePlotResult::Status::UnsupportedOperation;
-            result.message = "plotting is not supported";
-            return result;
-        }
     };
 } // namespace studio

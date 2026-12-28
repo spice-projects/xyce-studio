@@ -52,7 +52,7 @@ if [ "$actual_digest" != "$CLANG_FORMAT_SHA256" ]; then
 fi
 
 # the source roots the formatter covers, joined by the albor checkout once the merge puts it in the tree
-SCOPE=(core studio probe tests)
+SCOPE=(core studio tests)
 if [ -d albor ]; then
     SCOPE+=(albor)
 fi

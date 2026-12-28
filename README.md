@@ -14,7 +14,6 @@ Native desktop UI for the Xyce circuit simulator, shipped as a KiCad plugin (lau
 - Simulation command dialog supporting Transient, AC, DC, Harmonic Balance, Noise, Operating Point, and Linear analyses
 - Interactive charts with expression plotting, zoom, FFT calculations, and parametric step filtering
 - Persistent plugin configuration for the Xyce executable path
-- KiCad 11 schematic probe actions for RMS annotations and plotting (KiCad 10 retains simulator launch and netlist export)
 - IPC integration with KiCad via NNG and the vendored KiCad protobuf API
 
 ## Documentation

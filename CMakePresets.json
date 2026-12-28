@@ -64,7 +64,6 @@
             "configurePreset": "debug",
             "targets": [
                 "xyce-studio",
-                "xyce-studio-probe",
                 "xyce-studio-tests"
             ],
             "configuration": "Debug",
@@ -75,7 +74,6 @@
             "configurePreset": "release",
             "targets": [
                 "xyce-studio",
-                "xyce-studio-probe",
                 "xyce-studio-tests"
             ],
             "configuration": "Release",
