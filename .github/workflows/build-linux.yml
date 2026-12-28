@@ -74,7 +74,7 @@ jobs:
           pkg-config libexpat1-dev libfontconfig1-dev libfreetype-dev \
           libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev \
           libvulkan-dev libpango1.0-dev libcairo2-dev libdbus-1-dev \
-          libgl1-mesa-dev libegl1-mesa-dev libwayland-dev xvfb
+          libgl1-mesa-dev libegl1-mesa-dev libwayland-dev xvfb mesa-vulkan-drivers
           if [ "${{ matrix.preset }}" = "coverage" ]; then
             sudo apt-get install -y clang-18 llvm-18
           fi
@@ -106,6 +106,24 @@ jobs:
       - name: runtime dependencies
         if: matrix.enable && matrix.preset == 'release'
         run: cmake --install .build-release --component RuntimeDeps --prefix .build-release
+
+      - name: smoke test packaged runtime
+        if: matrix.enable && matrix.preset == 'release'
+        run: |
+          lvp_icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+          set +e
+          output=$(timeout 8s xvfb-run -a env XYCE_STUDIO_IPC=off VK_ICD_FILENAMES="$lvp_icd" ./.build-release/artifacts/xyce-studio 2>&1)
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          if [ "$status" -ne 124 ]; then
+            echo "::error::packaged linux runtime exited before the timeout (status $status)"
+            exit 1
+          fi
+          if printf '%s\n' "$output" | grep -qE 'renderer backend did not come up|main window could not be created'; then
+            echo "::error::packaged linux runtime could not bring up its renderer or main window"
+            exit 1
+          fi
 
       - name: upload build artifact
         if: matrix.enable && matrix.preset == 'release'

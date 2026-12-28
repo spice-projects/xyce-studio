@@ -209,6 +209,14 @@ if(WIN32)
     install(FILES ${XYCE_APPLOCAL_CRT_DLLS} DESTINATION artifacts COMPONENT RuntimeDeps)
 endif()
 
+# system directories belong to the host on apple and windows, while linux bundles its non-glibc dependencies beside the executable
+set(XYCE_RUNTIME_DEPENDENCY_POST_EXCLUDE_REGEXES)
+if(APPLE)
+    list(APPEND XYCE_RUNTIME_DEPENDENCY_POST_EXCLUDE_REGEXES [[^/System]] [[^/usr/lib]])
+elseif(WIN32)
+    list(APPEND XYCE_RUNTIME_DEPENDENCY_POST_EXCLUDE_REGEXES [[^([A-Za-z]:)?[\\/][Ww][Ii][Nn][Dd][Oo][Ww][Ss][\\/].*]])
+endif()
+
 install(RUNTIME_DEPENDENCY_SET xyce-studio-deps
     DIRECTORIES ${XYCE_RUNTIME_DEPENDENCY_DIRS}
     PRE_EXCLUDE_REGEXES
@@ -217,22 +225,19 @@ install(RUNTIME_DEPENDENCY_SET xyce-studio-deps
         [[vcruntime.*]]
         [[msvcp.*]]
         [[ucrtbase.*]]
-        # glibc belongs to the host: the dynamic loader (/lib64/ld-linux-*.so.2)
-        # is always taken from the host, so shipping libc/libm next to it pairs
-        # two different glibc builds and breaks startup on hosts both older and
-        # newer than the build machine. libgcc/libstdc++ are not glibc and stay bundled.
+        # glibc and libwayland-client belong to the host, because host vulkan ICDs link the wayland client and require its ABI
         [[libc\.so\..*]]
         [[libm\.so\..*]]
+        [[libmvec\.so\..*]]
         [[ld-linux-.*\.so\..*]]
         [[libpthread\.so\..*]]
         [[libdl\.so\..*]]
         [[librt\.so\..*]]
         [[libresolv\.so\..*]]
-    POST_EXCLUDE_REGEXES
-        [[^/usr/lib]]
-        [[^/System]]
-        [[.*system32/.*]]
-        [[.*windows/.*]]
+        [[libutil\.so\..*]]
+        [[libanl\.so\..*]]
+        [[libwayland-client\.so\..*]]
+    POST_EXCLUDE_REGEXES ${XYCE_RUNTIME_DEPENDENCY_POST_EXCLUDE_REGEXES}
     RUNTIME DESTINATION artifacts COMPONENT RuntimeDeps
     LIBRARY DESTINATION artifacts COMPONENT RuntimeDeps
     FRAMEWORK DESTINATION artifacts COMPONENT RuntimeDeps
