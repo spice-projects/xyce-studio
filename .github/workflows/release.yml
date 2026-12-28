@@ -93,7 +93,7 @@ jobs:
 
       - name: platform setup
         run: |
-          sudo apt-get update && sudo apt-get install -y ccache autoconf autoconf-archive automake libtool libltdl-dev \
+          sudo apt-get update && sudo apt-get install -y binutils ccache autoconf autoconf-archive automake libtool libltdl-dev \
           pkg-config libexpat1-dev libfontconfig1-dev libfreetype-dev \
           libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libxcb1-dev \
           libvulkan-dev libpango1.0-dev libcairo2-dev libdbus-1-dev \
@@ -303,6 +303,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      - name: Install package verification tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends binutils
+
       - name: Extract version from tag
         id: version
         run: echo "version=$(echo '${{ github.ref_name }}' | sed 's/^v//')" >> $GITHUB_OUTPUT
@@ -427,12 +432,33 @@ jobs:
           # executable, and the standalone zip must carry the same set
           linux_members=$(unzip -Z1 packages/kicad-xyce-plugin-linux.zip)
           standalone_members=$(unzip -Z1 packages/xyce-studio-linux.zip)
+          linux_shipped=" "
           for so in artifacts/linux/*.so*; do
             expect_member "$linux_members" "plugins/$(basename "$so")" "linux plugin zip is missing plugins/$(basename "$so")"
             expect_member "$standalone_members" "$(basename "$so")" "standalone linux zip is missing $(basename "$so")"
+            linux_shipped="$linux_shipped$(basename "$so") "
           done
           expect_member "$linux_members" "plugins/xyce-studio" "linux plugin zip is missing plugins/xyce-studio"
           expect_member "$standalone_members" "xyce-studio" "standalone linux zip is missing xyce-studio"
+
+          # linux: every non-host library needed by the executable and its shipped libraries must be packaged
+          linux_host_pattern='^(libc\.so\.|libm\.so\.|ld-linux-.*\.so\.|libpthread\.so\.|libdl\.so\.|librt\.so\.|libresolv\.so\.)'
+          for binary in artifacts/linux/xyce-studio artifacts/linux/*.so*; do
+            [ -f "$binary" ] || continue
+            binary_needed=$(readelf -d "$binary" 2>/dev/null | awk '/\(NEEDED\)/ {gsub(/[][]/, "", $NF); print $NF}' | sort -u)
+            if [ -z "$binary_needed" ]; then
+              echo "::error::could not read ELF dependencies from $(basename "$binary")"
+              fail=1
+              continue
+            fi
+            while read -r need; do
+              [ -n "$need" ] || continue
+              if [[ "$linux_shipped" != *" $need "* ]] && ! [[ "$need" =~ $linux_host_pattern ]]; then
+                echo "::error::$(basename "$binary") needs $need, which is missing from the Linux packages"
+                fail=1
+              fi
+            done <<< "$binary_needed"
+          done
 
           # the executable keeps its exec bit through artifact upload/zip
           linux_exe_perms=$(zipinfo -l packages/kicad-xyce-plugin-linux.zip 2>/dev/null | awk '/plugins\/xyce-studio$/ {print $1; exit}') || true
@@ -447,6 +473,10 @@ jobs:
           # bundle (host system libs) are ignored: this runner has no build
           # dependencies installed.
           unzip -q packages/kicad-xyce-plugin-linux.zip -d _verify/linux
+          if ! readelf -d _verify/linux/plugins/xyce-studio | grep -Fq 'Library rpath: [$ORIGIN]'; then
+            echo "::error::linux executable is missing the \$ORIGIN RPATH needed to load its bundled libraries"
+            fail=1
+          fi
           if ! ldd_out=$(ldd _verify/linux/plugins/xyce-studio 2>&1); then
             echo "::error::ldd failed on the packaged linux executable"
             echo "$ldd_out"
@@ -465,13 +495,35 @@ jobs:
           # windows: every runtime dll next to the executable in both zips
           win_members=$(unzip -Z1 packages/kicad-xyce-plugin-windows.zip)
           win_standalone_members=$(unzip -Z1 packages/xyce-studio-windows.zip)
+          win_shipped=" "
           for dll in artifacts/windows/*.dll; do
             expect_member "$win_members" "plugins/$(basename "$dll")" "windows plugin zip is missing plugins/$(basename "$dll")"
             expect_member "$win_standalone_members" "$(basename "$dll")" "standalone windows zip is missing $(basename "$dll")"
+            win_shipped="$win_shipped$(basename "$dll" | tr '[:upper:]' '[:lower:]') "
           done
           expect_member "$win_members" "plugins/xyce-studio.exe" "windows plugin zip is missing plugins/xyce-studio.exe"
           expect_member "$win_standalone_members" "xyce-studio.exe" "standalone windows zip is missing xyce-studio.exe"
           expect_metadata "$(unzip -p packages/kicad-xyce-plugin-windows.zip metadata.json)" 2 "windows plugin" "windows"
+
+          # windows: every non-system import of the executable and its shipped dlls must be packaged
+          win_system_pattern='^(api-ms-win-|ext-ms-win-).*\.dll$|^(advapi32|bcrypt|bcryptprimitives|cfgmgr32|combase|comctl32|comdlg32|crypt32|cryptbase|cryptsp|d2d1|d3d11|d3d12|d3dcompiler_47|dbghelp|dcomp|devobj|dnsapi|dwmapi|dwrite|dxgi|fontsub|gdi32|gdiplus|imm32|iphlpapi|kernel32|kernelbase|mf|mfplat|mfreadwrite|mpr|mswsock|msvcrt|ncrypt|netapi32|normaliz|ntdll|ole32|oleacc|oleaut32|opengl32|powrprof|propsys|psapi|rpcrt4|schannel|secur32|setupapi|shcore|shell32|shlwapi|sspicli|ucrtbase|user32|userenv|usp10|uxtheme|version|winhttp|wininet|winmm|winspool|winsta|wintrust|wldap32|ws2_32|wtsapi32)\.dll$'
+          for binary in artifacts/windows/xyce-studio*.exe artifacts/windows/*.dll; do
+            [ -f "$binary" ] || continue
+            binary_imports=$(objdump -p "$binary" 2>/dev/null | awk '/DLL Name:/ {print $3}' | sort -u)
+            if [ -z "$binary_imports" ]; then
+              echo "::error::could not read PE imports from $(basename "$binary")"
+              fail=1
+              continue
+            fi
+            while read -r import; do
+              [ -n "$import" ] || continue
+              key=$(printf '%s' "$import" | tr '[:upper:]' '[:lower:]')
+              if [[ "$win_shipped" != *" $key "* ]] && ! [[ "$key" =~ $win_system_pattern ]]; then
+                echo "::error::$(basename "$binary") imports $import, which is missing from the Windows packages"
+                fail=1
+              fi
+            done <<< "$binary_imports"
+          done
 
           # macos: the packaged app bundle must match the built app exactly
           mac_members=$(unzip -Z1 packages/kicad-xyce-plugin-macos.zip)
