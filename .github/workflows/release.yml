@@ -458,8 +458,8 @@ jobs:
           expect_member "$linux_members" "plugins/xyce-studio" "linux plugin zip is missing plugins/xyce-studio"
           expect_member "$standalone_members" "xyce-studio" "standalone linux zip is missing xyce-studio"
 
-          # linux: host system, desktop and compiler runtime libraries resolve from the host and must never be bundled
-          linux_host_pattern='^(ld-linux-.*\.so\.|lib(c|m|pthread|dl|rt|resolv|util|nsl|anl)\.so\.|lib(gcc_s|stdc\+\+|atomic|gomp|quadmath)\.so\.|lib(wayland-client|wayland-cursor|wayland-egl|xkbcommon|xkbcommon-x11|dbus-1|systemd|cap|gcrypt|gpg-error|lz4|lzma|zstd|bsd|md|ffi|Xau|Xdmcp)\.so\.|lib(xcb[a-z0-9-]*|X11[a-z0-9-]*)\.so\.)'
+          # linux: glibc and libwayland-client resolve from the host and must never be bundled
+          linux_host_pattern='^(ld-linux-.*\.so\.|lib(c|m|mvec|pthread|dl|rt|resolv|util|anl)\.so\.|libwayland-client\.so\.)'
           for so in artifacts/linux/*.so*; do
             if [[ "$(basename "$so")" =~ $linux_host_pattern ]]; then
               echo "::error::linux package must not bundle host library $(basename "$so")"
@@ -531,6 +531,13 @@ jobs:
 
           # windows: every non-system import of the executable and its shipped dlls must be packaged
           win_system_pattern='^(api-ms-win-|ext-ms-win-).*\.dll$|^(advapi32|bcrypt|bcryptprimitives|cfgmgr32|combase|comctl32|comdlg32|crypt32|cryptbase|cryptsp|d2d1|d3d11|d3d12|d3dcompiler_47|dbghelp|dcomp|devobj|dnsapi|dwmapi|dwrite|dxgi|fontsub|gdi32|gdiplus|imm32|iphlpapi|kernel32|kernelbase|mf|mfplat|mfreadwrite|mpr|mswsock|msvcrt|ncrypt|netapi32|normaliz|ntdll|ole32|oleacc|oleaut32|opengl32|powrprof|propsys|psapi|rpcrt4|schannel|secur32|setupapi|shcore|shell32|shlwapi|sspicli|ucrtbase|user32|userenv|usp10|uxtheme|version|winhttp|wininet|winmm|winspool|winsta|wintrust|wldap32|ws2_32|wtsapi32)\.dll$'
+          for dll in artifacts/windows/*.dll; do
+            key=$(basename "$dll" | tr '[:upper:]' '[:lower:]')
+            if [[ "$key" =~ $win_system_pattern ]]; then
+              echo "::error::windows package must not bundle system library $(basename "$dll")"
+              fail=1
+            fi
+          done
           for binary in artifacts/windows/xyce-studio*.exe artifacts/windows/*.dll; do
             [ -f "$binary" ] || continue
             binary_imports=$(objdump -p "$binary" 2>/dev/null | awk '/DLL Name:/ {print $3}' | sort -u)

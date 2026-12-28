@@ -209,6 +209,14 @@ if(WIN32)
     install(FILES ${XYCE_APPLOCAL_CRT_DLLS} DESTINATION artifacts COMPONENT RuntimeDeps)
 endif()
 
+# system directories belong to the host on apple and windows, while linux bundles its non-glibc dependencies beside the executable
+set(XYCE_RUNTIME_DEPENDENCY_POST_EXCLUDE_REGEXES)
+if(APPLE)
+    list(APPEND XYCE_RUNTIME_DEPENDENCY_POST_EXCLUDE_REGEXES [[^/System]] [[^/usr/lib]])
+elseif(WIN32)
+    list(APPEND XYCE_RUNTIME_DEPENDENCY_POST_EXCLUDE_REGEXES [[^([A-Za-z]:)?[\\/][Ww][Ii][Nn][Dd][Oo][Ww][Ss][\\/].*]])
+endif()
+
 install(RUNTIME_DEPENDENCY_SET xyce-studio-deps
     DIRECTORIES ${XYCE_RUNTIME_DEPENDENCY_DIRS}
     PRE_EXCLUDE_REGEXES
@@ -217,26 +225,19 @@ install(RUNTIME_DEPENDENCY_SET xyce-studio-deps
         [[vcruntime.*]]
         [[msvcp.*]]
         [[ucrtbase.*]]
-        # glibc and the compiler runtime belong to the host, because bundled copies shadow the host libraries used by the compositor and vulkan drivers
+        # glibc and libwayland-client belong to the host, because host vulkan ICDs link the wayland client and require its ABI
         [[libc\.so\..*]]
         [[libm\.so\..*]]
+        [[libmvec\.so\..*]]
         [[ld-linux-.*\.so\..*]]
         [[libpthread\.so\..*]]
         [[libdl\.so\..*]]
         [[librt\.so\..*]]
         [[libresolv\.so\..*]]
-        [[libstdc\+\+\.so\..*]]
-        [[libgcc_s\.so\..*]]
-        [[libatomic\.so\..*]]
-    POST_EXCLUDE_REGEXES
-        # system library directories on usrmerge/multiarch and fedora layouts belong to the host
-        [[^/usr/lib/]]
-        [[^/usr/lib64/]]
-        [[^/lib/]]
-        [[^/lib64/]]
-        [[^/System]]
-        [[.*system32/.*]]
-        [[.*windows/.*]]
+        [[libutil\.so\..*]]
+        [[libanl\.so\..*]]
+        [[libwayland-client\.so\..*]]
+    POST_EXCLUDE_REGEXES ${XYCE_RUNTIME_DEPENDENCY_POST_EXCLUDE_REGEXES}
     RUNTIME DESTINATION artifacts COMPONENT RuntimeDeps
     LIBRARY DESTINATION artifacts COMPONENT RuntimeDeps
     FRAMEWORK DESTINATION artifacts COMPONENT RuntimeDeps
