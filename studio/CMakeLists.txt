@@ -217,10 +217,7 @@ install(RUNTIME_DEPENDENCY_SET xyce-studio-deps
         [[vcruntime.*]]
         [[msvcp.*]]
         [[ucrtbase.*]]
-        # glibc belongs to the host: the dynamic loader (/lib64/ld-linux-*.so.2)
-        # is always taken from the host, so shipping libc/libm next to it pairs
-        # two different glibc builds and breaks startup on hosts both older and
-        # newer than the build machine. libgcc/libstdc++ are not glibc and stay bundled.
+        # glibc and the compiler runtime belong to the host, because bundled copies shadow the host libraries used by the compositor and vulkan drivers
         [[libc\.so\..*]]
         [[libm\.so\..*]]
         [[ld-linux-.*\.so\..*]]
@@ -228,8 +225,15 @@ install(RUNTIME_DEPENDENCY_SET xyce-studio-deps
         [[libdl\.so\..*]]
         [[librt\.so\..*]]
         [[libresolv\.so\..*]]
+        [[libstdc\+\+\.so\..*]]
+        [[libgcc_s\.so\..*]]
+        [[libatomic\.so\..*]]
     POST_EXCLUDE_REGEXES
-        [[^/usr/lib]]
+        # system library directories on usrmerge/multiarch and fedora layouts belong to the host
+        [[^/usr/lib/]]
+        [[^/usr/lib64/]]
+        [[^/lib/]]
+        [[^/lib64/]]
         [[^/System]]
         [[.*system32/.*]]
         [[.*windows/.*]]
