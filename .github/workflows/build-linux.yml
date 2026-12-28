@@ -110,8 +110,9 @@ jobs:
       - name: smoke test packaged runtime
         if: matrix.enable && matrix.preset == 'release'
         run: |
+          lvp_icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
           set +e
-          output=$(timeout 8s xvfb-run -a env XYCE_STUDIO_IPC=off VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json ./.build-release/artifacts/xyce-studio 2>&1)
+          output=$(timeout 8s xvfb-run -a env XYCE_STUDIO_IPC=off VK_ICD_FILENAMES="$lvp_icd" ./.build-release/artifacts/xyce-studio 2>&1)
           status=$?
           set -e
           printf '%s\n' "$output"
