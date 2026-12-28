@@ -26,6 +26,9 @@ namespace
     // name of the environment variable holding the active project directory
     constexpr const char* PROJECT_DIR_ENV = "KIPRJMOD";
 
+    // KiCad versions at or above 11, including the 10.99 nightly series, expose the schematic API
+    bool supports_schematic_api(const kiapi::common::types::KiCadVersion& version) { return version.major() >= 11 || (version.major() == 10 && version.minor() >= 99); }
+
     // whether an API status asks the session to fall back to the CLI exporter
     bool is_capability_fallback(const kiapi::common::ApiStatusCode status) { return status == kiapi::common::AS_UNHANDLED || status == kiapi::common::AS_UNIMPLEMENTED; }
 
@@ -172,7 +175,7 @@ std::optional<KiCadSession> KiCadSession::from_connection(std::unique_ptr<KiCadC
         // identify the connected KiCad version before choosing the source
         const auto version = connection->get_version_info();
         // KiCad 11 and its nightly expose the live schematic API
-        if (kicad_supports_schematic_api(version)) {
+        if (supports_schematic_api(version)) {
             try {
                 // resolve the active document, sheet, variant, and modified state through the API
                 SchematicContext context = discover_context(*connection);

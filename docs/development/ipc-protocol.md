@@ -1,6 +1,6 @@
 # Live bridge protocol
 
-Xyce Studio can publish its loaded datasets to clients over an HTTP bridge on loopback. This document describes the bridge protocol: read-only dataset routes plus the probe measurement and chart commands used by KiCad. Wider expression evaluation and write-back remain covered by the L3/L4 follow-up.
+Xyce Studio can publish its loaded datasets to a Python client over a read-only HTTP bridge on loopback. This document describes the protocol the Phase 1 bridge speaks. Expression evaluation and write-back are covered by the L3/L4 follow-up.
 
 ## Discovery
 
@@ -46,92 +46,16 @@ A missing or wrong token returns `401`. The token is generated per process, neve
 
 ## Endpoints
 
-Read routes are `GET` requests. Chart creation is a `POST` command. Unsupported methods on a known route return `405`.
+All routes are read-only `GET` requests. Any other method returns `405`.
 
-| Method | Route | Returns |
-| --- | --- | --- |
-| `GET` | `/v1/health` | `{"status":"ok","protocol":1,"features":["measure","charts"]}` |
-| `GET` | `/v1/windows` | Window id, title, project path, dataset count and active dataset id |
-| `GET` | `/v1/windows/{window}/datasets` | Dataset descriptors |
-| `GET` | `/v1/windows/{window}/datasets/{dataset}/measure?expression=&operation=&from=&to=&step=&revision=` | Scalar measurement result |
-| `POST` | `/v1/windows/{window}/datasets/{dataset}/charts` | Create a chart from one or more expressions |
-| `GET` | `/v1/windows/{window}/datasets/{dataset}/arrays/abscissa?revision=&offset=&count=` | NPY chunk of the abscissa |
-| `GET` | `/v1/windows/{window}/datasets/{dataset}/arrays/{key}?revision=&offset=&count=` | NPY chunk of one signal |
-| `GET` | `/v1/windows/{window}/datasets/{dataset}/fourier` | Fourier result tables |
-
-### Window listing
-
-`GET /v1/windows` returns:
-
-```json
-{
-  "windows": [
-    {"id": 1, "title": "board.kicad_sch", "project_path": "/path/to/project", "datasets": 2, "active_dataset": 0}
-  ]
-}
-```
-
-`project_path` is the schematic project directory a KiCad plugin window serves; standalone windows carry an empty string.
-
-### Measurement query
-
-`GET /v1/windows/{window}/datasets/{dataset}/measure`
-
-Query parameters:
-
-- `expression` (required): Xyce expression, such as `V(out)`, `I(R1)`, or `V(a,b)`. The KiCad probe translates a selected node using the same SPICE net-name sanitization as the KiCad SPICE netlist exporter (for example `Net-(R1-Pad2)` becomes `Net-_R1-Pad2_`). The probe actions require KiCad 11 or newer and reject older hosts before issuing schematic API commands.
-- `operation`: `rms` is supported; other operations return `unsupported_operation` until added.
-- `revision`: optional expected dataset revision; a stale value returns `409` with `X-Xyce-Revision`.
-- `step`: optional step index.
-- `from`, `to`: optional inclusive abscissa bounds.
-
-The RMS operation computes the sample-based root mean square `sqrt(mean(|x|^2))` over the selected samples; complex signals use the squared magnitude.
-
-Success response:
-
-```json
-{
-  "expression": "V(out)",
-  "operation": "rms",
-  "value": 1.234,
-  "unit": "V",
-  "formatted": "1.234 V",
-  "analysis": "TRANSIENT",
-  "dataset": 3,
-  "revision": 7,
-  "step": null,
-  "range": {"from": 0.0, "to": 0.01}
-}
-```
-
-### Chart command
-
-`POST /v1/windows/{window}/datasets/{dataset}/charts`
-
-Request body:
-
-```json
-{"expressions": ["V(out)"], "mode": "add", "revision": 7}
-```
-
-`mode` defaults to `add`, which reuses the dataset's first XY chart and adds the expression without removing existing traces; `new_chart` creates a separate chart. The expression resolves through the dataset expression manager (adding a derived expression when needed) on the studio UI thread. The response names the chart:
-
-```json
-{"chart": {"index": 1, "kind": "xy", "expressions": ["V(out)"], "steps": [], "zoom": {"left": -1.0, "top": -1.0, "right": -1.0, "bottom": -1.0}}}
-```
-
-The chart command is not retried automatically by clients because repeating it creates another chart.
-
-### Bridge errors
-
-Error responses are JSON with an `error` message and, for the probe routes, a stable `code`:
-
-| Status | Code examples | Meaning |
-| --- | --- | --- |
-| `400` | `invalid_request`, `unsupported_operation`, `measurement_failed` | Malformed parameters/body or unsupported operation |
-| `404` | `not_found`, `expression_not_found` | Unknown window, dataset, or expression |
-| `409` | `stale_revision` | Dataset revision changed; read `X-Xyce-Revision` and retry once |
-| `503` | — | The studio UI thread did not answer in time |
+| Route | Returns |
+| --- | --- |
+| `/v1/health` | `{"status":"ok","protocol":1}` |
+| `/v1/windows` | Window id, title, dataset count and active dataset id |
+| `/v1/windows/{window}/datasets` | Dataset descriptors |
+| `/v1/windows/{window}/datasets/{dataset}/arrays/abscissa?revision=&offset=&count=` | NPY chunk of the abscissa |
+| `/v1/windows/{window}/datasets/{dataset}/arrays/{key}?revision=&offset=&count=` | NPY chunk of one signal |
+| `/v1/windows/{window}/datasets/{dataset}/fourier` | Fourier result tables |
 
 The signal key is the `key` the dataset descriptor publishes, or the bare expression index.
 
@@ -185,7 +109,7 @@ The response also carries `X-Xyce-Total-Samples`, `X-Xyce-Offset` and `X-Xyce-Re
 
 ## Lifecycle
 
-The server binds `127.0.0.1:0`, so the port is assigned by the system. It starts when `StudioApp` runs unless `XYCE_STUDIO_IPC=0` and stops before the shell windows are released. The KiCad probe helper discovers it through the same discovery record and queries only the loopback endpoint with the same bearer token.
+The server binds `127.0.0.1:0`, so the port is assigned by the system. It starts when `StudioApp` runs and stops before the shell windows are released.
 
 Dataset access is posted to the Albor UI thread. The first array request for a dataset materializes every expression once with `ExpressionBatch`; later chunks read an immutable snapshot. The snapshot keeps the owning `XyceOutputFile` alive, so a closed tab keeps serving an in-flight transfer from the cache. A rerun increments the revision; an in-flight request at the old revision returns `409` so the client refreshes instead of mixing two runs.
 
@@ -193,6 +117,6 @@ Snapshots are cached by `(window, dataset, revision)` with a 256 MB budget and l
 
 ## Versioning
 
-The protocol version is `1` in the discovery record and `/v1/health`. A client must reject a different version instead of guessing. New routes are additive; `/v1/health` advertises `features` (`measure`, `charts`) so clients detect older bridges before calling probe routes. An incompatible payload change requires a new version.
+The protocol version is `1` in the discovery record and `/v1/health`. A client must reject a different version instead of guessing. New routes are additive; an incompatible payload change requires a new version.
 
-WebSocket `/events` is planned for the JupyterLab extension and is not part of this protocol.
+WebSocket `/events` is planned for the JupyterLab extension and is not part of the Phase 1 read-only protocol.

@@ -3,11 +3,10 @@
 #include <filesystem>
 #include <optional>
 #include <string>
-#include <vector>
 
 namespace studio
 {
-    // one discovery record a running app publishes for clients
+    // one discovery record a running app publishes for the Python client
     struct DiscoveryRecord
     {
         // the protocol version the endpoint speaks
@@ -37,7 +36,4 @@ namespace studio
 
     // remove the record the process wrote
     void remove_discovery_record(const std::filesystem::path& path);
-
-    // read every valid discovery record in the directory, ordered oldest to newest
-    [[nodiscard]] std::vector<DiscoveryRecord> list_discovery_records(const std::filesystem::path& directory = {});
 } // namespace studio

@@ -67,8 +67,6 @@ namespace
 
         [[nodiscard]] std::string live_window_title() const override { return "test window"; }
 
-        [[nodiscard]] std::string live_project_path() const override { return project_path; }
-
         [[nodiscard]] std::vector<studio::LiveDatasetDescriptor> live_datasets() const override { return {descriptor}; }
 
         [[nodiscard]] std::optional<studio::LiveDatasetSnapshot> live_dataset_snapshot(const int dataset_id, const std::uint64_t revision) override {
@@ -110,61 +108,8 @@ namespace
             return std::vector<fourier::SignalTable>{table};
         }
 
-        [[nodiscard]] studio::LiveMeasureResult live_measure(const studio::LiveMeasureRequest& request) override {
-            // record the request for later assertions
-            last_measure = request;
-            measure_calls++;
-            // let a test override the measurement outcome
-            if (measure_handler)
-                return measure_handler(request);
-            // build a successful measurement
-            studio::LiveMeasureResult result;
-            result.status = studio::LiveMeasureResult::Status::Ok;
-            result.revision = descriptor.revision;
-            result.expression = request.expression;
-            result.operation = request.operation;
-            result.value = 2.5;
-            result.unit = "V";
-            result.formatted = "2.5 V";
-            result.analysis = "TRANSIENT";
-            result.from = request.from;
-            result.to = request.to;
-            return result;
-        }
-
-        [[nodiscard]] studio::LivePlotResult live_plot(const studio::LivePlotRequest& request) override {
-            // record the request for later assertions
-            last_plot = request;
-            plot_calls++;
-            // let a test override the plot outcome
-            if (plot_handler)
-                return plot_handler(request);
-            // build a successful chart
-            studio::LivePlotResult result;
-            result.status = studio::LivePlotResult::Status::Ok;
-            result.revision = descriptor.revision;
-            result.chart_index = 2;
-            result.chart.kind = ChartKind::XY;
-            result.chart.expressions = request.expressions;
-            return result;
-        }
-
         // whether the dataset is still open
         bool open = true;
-        // the project path the window reports
-        std::string project_path = "/tmp/project";
-        // the last measurement request received
-        studio::LiveMeasureRequest last_measure;
-        // the last plot request received
-        studio::LivePlotRequest last_plot;
-        // how many measurement requests arrived
-        int measure_calls = 0;
-        // how many plot requests arrived
-        int plot_calls = 0;
-        // the optional measurement override
-        std::function<studio::LiveMeasureResult(const studio::LiveMeasureRequest&)> measure_handler;
-        // the optional plot override
-        std::function<studio::LivePlotResult(const studio::LivePlotRequest&)> plot_handler;
         // the values the snapshot spans point at
         std::vector<double> abscissa;
         std::vector<double> signal;
@@ -276,17 +221,15 @@ TEST(LiveBridgeChecks, serves_the_live_routes_and_array_chunks) {
         // hand out the response
         return response;
     };
-    // assert: the health route reports the protocol and features
+    // assert: the health route reports the protocol
     const Response health = request("/v1/health", "");
     EXPECT_EQ(health.status, NNG_HTTP_STATUS_OK);
     EXPECT_NE(health.body.find("\"protocol\":1"), std::string::npos);
-    EXPECT_NE(health.body.find("\"features\":[\"measure\",\"charts\"]"), std::string::npos);
-    // assert: the window listing names the fake window and its project
+    // assert: the window listing names the fake window
     const Response windows = request("/v1/windows", "");
     EXPECT_EQ(windows.status, NNG_HTTP_STATUS_OK);
     EXPECT_NE(windows.body.find("\"id\":7"), std::string::npos);
     EXPECT_NE(windows.body.find("\"datasets\":1"), std::string::npos);
-    EXPECT_NE(windows.body.find("\"project_path\":\"/tmp/project\""), std::string::npos);
     // assert: the dataset listing names both signals and the revision
     const Response datasets = request("/v1/windows/7/datasets", "");
     EXPECT_EQ(datasets.status, NNG_HTTP_STATUS_OK);
@@ -526,257 +469,4 @@ TEST(LiveBridgeChecks, refuses_bad_auth_methods_and_stale_revisions) {
     // assert: an unknown route is refused
     const Response missing = request("/v1/unknown", "", "Bearer " + token);
     EXPECT_EQ(missing.status, NNG_HTTP_STATUS_NOT_FOUND);
-}
-
-TEST(LiveBridgeChecks, serves_measurement_and_chart_commands) {
-    // arrange: a scratch discovery directory and a fake window
-    const std::filesystem::path directory = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "live-bridge-commands";
-    std::error_code error;
-    std::filesystem::remove_all(directory, error);
-    std::filesystem::create_directories(directory, error);
-    FakeLiveWindow window;
-    studio::LiveBridge bridge([](std::function<void()> task) { task(); }, [&window] { return std::vector<studio::LiveWindow*>{&window}; });
-    ASSERT_TRUE(bridge.start(directory));
-    std::string discovery;
-    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(directory)) {
-        std::ifstream record(entry.path());
-        discovery = std::string(std::istreambuf_iterator<char>(record), std::istreambuf_iterator<char>());
-    }
-    const std::size_t token_start = discovery.find("\"token\":\"") + 9;
-    const std::size_t token_end = discovery.find('"', token_start);
-    ASSERT_NE(token_start, std::string::npos);
-    ASSERT_NE(token_end, std::string::npos);
-    const std::string token = discovery.substr(token_start, token_end - token_start);
-    const std::string endpoint = bridge.endpoint();
-    struct Response
-    {
-        std::uint16_t status = 0;
-        std::string body;
-        std::string revision;
-    };
-    const auto request = [&endpoint, &token](const std::string& path, const std::string& method, const std::string& body) {
-        Response response;
-        nng_url* url = nullptr;
-        EXPECT_EQ(nng_url_parse(&url, endpoint.c_str()), 0);
-        nng_http_client* client = nullptr;
-        EXPECT_EQ(nng_http_client_alloc(&client, url), 0);
-        nng_http_req* req = nullptr;
-        EXPECT_EQ(nng_http_req_alloc(&req, url), 0);
-        EXPECT_EQ(nng_http_req_set_uri(req, path.c_str()), 0);
-        (void)nng_http_req_set_method(req, method.c_str());
-        const std::string authorization = "Bearer " + token;
-        (void)nng_http_req_set_header(req, "Authorization", authorization.c_str());
-        if (!body.empty()) {
-            (void)nng_http_req_set_header(req, "Content-Type", "application/json");
-            (void)nng_http_req_copy_data(req, body.data(), body.size());
-        }
-        nng_http_res* res = nullptr;
-        EXPECT_EQ(nng_http_res_alloc(&res), 0);
-        nng_aio* aio = nullptr;
-        EXPECT_EQ(nng_aio_alloc(&aio, nullptr, nullptr), 0);
-        nng_aio_set_timeout(aio, 5000);
-        nng_http_client_transact(client, req, res, aio);
-        nng_aio_wait(aio);
-        EXPECT_EQ(nng_aio_result(aio), 0);
-        response.status = nng_http_res_get_status(res);
-        void* data = nullptr;
-        std::size_t size = 0;
-        nng_http_res_get_data(res, &data, &size);
-        if (data != nullptr)
-            response.body.assign(static_cast<const char*>(data), size);
-        if (const char* revision = nng_http_res_get_header(res, "X-Xyce-Revision"); revision != nullptr)
-            response.revision = revision;
-        nng_aio_free(aio);
-        nng_http_res_free(res);
-        nng_http_req_free(req);
-        nng_http_client_free(client);
-        nng_url_free(url);
-        return response;
-    };
-    // act: request one RMS measurement with encoded expression and range
-    const Response measure = request("/v1/windows/7/datasets/1/measure?expression=V(out)%20*%202&operation=rms&from=0&to=2&step=0&revision=3", "GET", "");
-    // assert: the measurement response carries the measured metadata
-    EXPECT_EQ(measure.status, NNG_HTTP_STATUS_OK);
-    EXPECT_NE(measure.body.find("\"expression\":\"V(out) * 2\""), std::string::npos);
-    EXPECT_NE(measure.body.find("\"operation\":\"rms\""), std::string::npos);
-    EXPECT_NE(measure.body.find("\"value\":2.5"), std::string::npos);
-    EXPECT_NE(measure.body.find("\"unit\":\"V\""), std::string::npos);
-    EXPECT_NE(measure.body.find("\"formatted\":\"2.5 V\""), std::string::npos);
-    EXPECT_NE(measure.body.find("\"analysis\":\"TRANSIENT\""), std::string::npos);
-    EXPECT_NE(measure.body.find("\"step\":0"), std::string::npos);
-    EXPECT_EQ(window.measure_calls, 1);
-    EXPECT_EQ(window.last_measure.dataset_id, 1);
-    EXPECT_EQ(window.last_measure.expression, "V(out) * 2");
-    EXPECT_EQ(window.last_measure.operation, "rms");
-    EXPECT_EQ(window.last_measure.revision, 3U);
-    EXPECT_EQ(window.last_measure.step, 0U);
-    EXPECT_DOUBLE_EQ(window.last_measure.from.value(), 0.0);
-    EXPECT_DOUBLE_EQ(window.last_measure.to.value(), 2.0);
-    // act: request one chart creation
-    const Response chart = request("/v1/windows/7/datasets/1/charts", "POST", "{\"expressions\":[\"V(1)\"],\"mode\":\"new_chart\",\"revision\":3}");
-    // assert: the chart response names the created chart
-    EXPECT_EQ(chart.status, NNG_HTTP_STATUS_OK);
-    EXPECT_NE(chart.body.find("\"index\":2"), std::string::npos);
-    EXPECT_NE(chart.body.find("\"expressions\":[\"V(1)\"]"), std::string::npos);
-    EXPECT_EQ(window.plot_calls, 1);
-    EXPECT_EQ(window.last_plot.dataset_id, 1);
-    EXPECT_EQ(window.last_plot.expressions, std::vector<std::string>{"V(1)"});
-    EXPECT_EQ(window.last_plot.mode, "new_chart");
-    EXPECT_EQ(window.last_plot.revision, 3U);
-}
-
-TEST(LiveBridgeChecks, reports_measurement_and_chart_errors) {
-    // arrange: a scratch discovery directory and a fake window
-    const std::filesystem::path directory = std::filesystem::temp_directory_path() / "xyce-studio-tests" / "live-bridge-command-errors";
-    std::error_code error;
-    std::filesystem::remove_all(directory, error);
-    std::filesystem::create_directories(directory, error);
-    FakeLiveWindow window;
-    studio::LiveBridge bridge([](std::function<void()> task) { task(); }, [&window] { return std::vector<studio::LiveWindow*>{&window}; });
-    ASSERT_TRUE(bridge.start(directory));
-    std::string discovery;
-    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(directory)) {
-        std::ifstream record(entry.path());
-        discovery = std::string(std::istreambuf_iterator<char>(record), std::istreambuf_iterator<char>());
-    }
-    const std::size_t token_start = discovery.find("\"token\":\"") + 9;
-    const std::size_t token_end = discovery.find('"', token_start);
-    ASSERT_NE(token_start, std::string::npos);
-    ASSERT_NE(token_end, std::string::npos);
-    const std::string token = discovery.substr(token_start, token_end - token_start);
-    const std::string endpoint = bridge.endpoint();
-    struct Response
-    {
-        std::uint16_t status = 0;
-        std::string body;
-        std::string revision;
-    };
-    const auto request = [&endpoint, &token](const std::string& path, const std::string& method, const std::string& body) {
-        Response response;
-        nng_url* url = nullptr;
-        EXPECT_EQ(nng_url_parse(&url, endpoint.c_str()), 0);
-        nng_http_client* client = nullptr;
-        EXPECT_EQ(nng_http_client_alloc(&client, url), 0);
-        nng_http_req* req = nullptr;
-        EXPECT_EQ(nng_http_req_alloc(&req, url), 0);
-        EXPECT_EQ(nng_http_req_set_uri(req, path.c_str()), 0);
-        (void)nng_http_req_set_method(req, method.c_str());
-        const std::string authorization = "Bearer " + token;
-        (void)nng_http_req_set_header(req, "Authorization", authorization.c_str());
-        if (!body.empty())
-            (void)nng_http_req_copy_data(req, body.data(), body.size());
-        nng_http_res* res = nullptr;
-        EXPECT_EQ(nng_http_res_alloc(&res), 0);
-        nng_aio* aio = nullptr;
-        EXPECT_EQ(nng_aio_alloc(&aio, nullptr, nullptr), 0);
-        nng_aio_set_timeout(aio, 5000);
-        nng_http_client_transact(client, req, res, aio);
-        nng_aio_wait(aio);
-        EXPECT_EQ(nng_aio_result(aio), 0);
-        response.status = nng_http_res_get_status(res);
-        void* data = nullptr;
-        std::size_t size = 0;
-        nng_http_res_get_data(res, &data, &size);
-        if (data != nullptr)
-            response.body.assign(static_cast<const char*>(data), size);
-        if (const char* revision = nng_http_res_get_header(res, "X-Xyce-Revision"); revision != nullptr)
-            response.revision = revision;
-        nng_aio_free(aio);
-        nng_http_res_free(res);
-        nng_http_req_free(req);
-        nng_http_client_free(client);
-        nng_url_free(url);
-        return response;
-    };
-    // arrange: a stale measurement result
-    window.measure_handler = [](const studio::LiveMeasureRequest&) {
-        studio::LiveMeasureResult result;
-        result.status = studio::LiveMeasureResult::Status::Stale;
-        result.revision = 4;
-        result.message = "revision changed";
-        return result;
-    };
-    // act: request a measurement against an old revision
-    const Response stale = request("/v1/windows/7/datasets/1/measure?expression=V(1)&revision=3", "GET", "");
-    // assert: the conflict reports the current revision
-    EXPECT_EQ(stale.status, NNG_HTTP_STATUS_CONFLICT);
-    EXPECT_EQ(stale.revision, "4");
-    EXPECT_NE(stale.body.find("\"code\":\"stale_revision\""), std::string::npos);
-    // arrange: an unknown expression and an unsupported operation
-    window.measure_handler = [](const studio::LiveMeasureRequest&) {
-        studio::LiveMeasureResult result;
-        result.status = studio::LiveMeasureResult::Status::InvalidExpression;
-        result.message = "expression not found";
-        return result;
-    };
-    // act / assert: the unknown expression is refused
-    const Response invalid = request("/v1/windows/7/datasets/1/measure?expression=V(9)", "GET", "");
-    EXPECT_EQ(invalid.status, NNG_HTTP_STATUS_NOT_FOUND);
-    EXPECT_NE(invalid.body.find("\"code\":\"expression_not_found\""), std::string::npos);
-    window.measure_handler = [](const studio::LiveMeasureRequest&) {
-        studio::LiveMeasureResult result;
-        result.status = studio::LiveMeasureResult::Status::UnsupportedOperation;
-        result.message = "unsupported measurement operation";
-        return result;
-    };
-    // act / assert: the unsupported operation is refused
-    const Response unsupported = request("/v1/windows/7/datasets/1/measure?expression=V(1)&operation=avg", "GET", "");
-    EXPECT_EQ(unsupported.status, NNG_HTTP_STATUS_BAD_REQUEST);
-    EXPECT_NE(unsupported.body.find("\"code\":\"unsupported_operation\""), std::string::npos);
-    // act / assert: a missing expression and malformed escape are refused
-    window.measure_handler = {};
-    const Response missing_expression = request("/v1/windows/7/datasets/1/measure?operation=rms", "GET", "");
-    EXPECT_EQ(missing_expression.status, NNG_HTTP_STATUS_BAD_REQUEST);
-    EXPECT_NE(missing_expression.body.find("\"code\":\"invalid_request\""), std::string::npos);
-    const Response malformed = request("/v1/windows/7/datasets/1/measure?expression=%ZZ", "GET", "");
-    EXPECT_EQ(malformed.status, NNG_HTTP_STATUS_BAD_REQUEST);
-    EXPECT_NE(malformed.body.find("\"code\":\"invalid_request\""), std::string::npos);
-    const Response invalid_revision = request("/v1/windows/7/datasets/1/measure?expression=V(1)&revision=abc", "GET", "");
-    EXPECT_EQ(invalid_revision.status, NNG_HTTP_STATUS_BAD_REQUEST);
-    EXPECT_NE(invalid_revision.body.find("\"code\":\"invalid_request\""), std::string::npos);
-    const Response blank_expression = request("/v1/windows/7/datasets/1/measure?expression=%20%20", "GET", "");
-    EXPECT_EQ(blank_expression.status, NNG_HTTP_STATUS_BAD_REQUEST);
-    EXPECT_NE(blank_expression.body.find("\"code\":\"invalid_request\""), std::string::npos);
-    // act / assert: the chart route refuses GET and malformed JSON
-    const Response wrong_method = request("/v1/windows/7/datasets/1/charts", "GET", "");
-    EXPECT_EQ(wrong_method.status, NNG_HTTP_STATUS_METHOD_NOT_ALLOWED);
-    const Response malformed_json = request("/v1/windows/7/datasets/1/charts", "POST", "{not json");
-    EXPECT_EQ(malformed_json.status, NNG_HTTP_STATUS_BAD_REQUEST);
-    EXPECT_NE(malformed_json.body.find("\"code\":\"invalid_request\""), std::string::npos);
-    const Response non_object = request("/v1/windows/7/datasets/1/charts", "POST", "[]");
-    EXPECT_EQ(non_object.status, NNG_HTTP_STATUS_BAD_REQUEST);
-    EXPECT_NE(non_object.body.find("\"code\":\"invalid_request\""), std::string::npos);
-    const Response empty_expressions = request("/v1/windows/7/datasets/1/charts", "POST", "{\"expressions\":[]}");
-    EXPECT_EQ(empty_expressions.status, NNG_HTTP_STATUS_BAD_REQUEST);
-    EXPECT_NE(empty_expressions.body.find("\"code\":\"invalid_request\""), std::string::npos);
-    const Response non_string_expression = request("/v1/windows/7/datasets/1/charts", "POST", "{\"expressions\":[1]}");
-    EXPECT_EQ(non_string_expression.status, NNG_HTTP_STATUS_BAD_REQUEST);
-    EXPECT_NE(non_string_expression.body.find("\"code\":\"invalid_request\""), std::string::npos);
-    const Response blank_chart_expression = request("/v1/windows/7/datasets/1/charts", "POST", "{\"expressions\":[\"  \"]}");
-    EXPECT_EQ(blank_chart_expression.status, NNG_HTTP_STATUS_BAD_REQUEST);
-    EXPECT_NE(blank_chart_expression.body.find("\"code\":\"invalid_request\""), std::string::npos);
-    // arrange: a stale chart command
-    window.plot_handler = [](const studio::LivePlotRequest&) {
-        studio::LivePlotResult result;
-        result.status = studio::LivePlotResult::Status::Stale;
-        result.revision = 9;
-        result.message = "revision changed";
-        return result;
-    };
-    // act / assert: the chart conflict reports its current revision
-    const Response stale_chart = request("/v1/windows/7/datasets/1/charts", "POST", "{\"expressions\":[\"V(1)\"],\"mode\":\"new_chart\",\"revision\":3}");
-    EXPECT_EQ(stale_chart.status, NNG_HTTP_STATUS_CONFLICT);
-    EXPECT_EQ(stale_chart.revision, "9");
-    EXPECT_NE(stale_chart.body.find("\"code\":\"stale_revision\""), std::string::npos);
-    // arrange: an unsupported chart mode
-    window.plot_handler = [](const studio::LivePlotRequest&) {
-        studio::LivePlotResult result;
-        result.status = studio::LivePlotResult::Status::UnsupportedOperation;
-        result.message = "unsupported chart mode";
-        return result;
-    };
-    // act / assert: the unsupported chart mode is refused
-    const Response unsupported_chart = request("/v1/windows/7/datasets/1/charts", "POST", "{\"expressions\":[\"V(1)\"],\"mode\":\"replace\"}");
-    EXPECT_EQ(unsupported_chart.status, NNG_HTTP_STATUS_BAD_REQUEST);
-    EXPECT_NE(unsupported_chart.body.find("\"code\":\"unsupported_operation\""), std::string::npos);
 }

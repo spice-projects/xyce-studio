@@ -3,7 +3,6 @@ from __future__ import annotations
 import io
 import json
 import urllib.error
-import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Any
@@ -59,22 +58,6 @@ class App:
                 raise BridgeError(f"{self.record.endpoint} is unreachable: {error.reason}") from error
         raise BridgeError(f"{path} returned HTTP 503", status=503)
 
-    def _post(self, path: str, document: dict[str, Any]) -> bytes:
-        # encode the JSON body the command endpoint names
-        body = json.dumps(document).encode("utf-8")
-        # build the mutating request without automatic retry
-        request = urllib.request.Request(f"{self.record.endpoint}{path}", data=body, method="POST", headers={"Authorization": f"Bearer {self.record.token}", "Content-Type": "application/json"})
-        # send the request once, because repeating a chart command could duplicate it
-        try:
-            with _OPENER.open(request, timeout=REQUEST_TIMEOUT) as response:
-                return response.read()
-        except urllib.error.HTTPError as error:
-            # release the error response before the caller handles the failure
-            error.close()
-            raise BridgeError(f"{path} returned HTTP {error.code}", status=error.code) from error
-        except urllib.error.URLError as error:
-            raise BridgeError(f"{self.record.endpoint} is unreachable: {error.reason}") from error
-
     def health(self) -> dict[str, Any]:
         # the health route proves the protocol the bridge speaks
         document = json.loads(self._get("/v1/health"))
@@ -83,42 +66,6 @@ class App:
             raise BridgeError(f"the bridge speaks protocol {document.get('protocol')}, the client needs {PROTOCOL_VERSION}")
         # hand out the health document
         return document
-
-    def features(self) -> list[str]:
-        # read the health document and its advertised features
-        document = self.health()
-        # keep the string feature names
-        return [str(entry) for entry in document.get("features", [])]
-
-    def measure(self, window_id: int, dataset_id: int, expression: str, operation: str = "rms", revision: int | None = None, step: int | None = None, from_value: float | None = None, to: float | None = None) -> dict[str, Any]:
-        # build the measurement query parameters
-        parameters: dict[str, str] = {"expression": expression, "operation": operation}
-        # add the optional revision when supplied
-        if revision is not None:
-            parameters["revision"] = str(revision)
-        # add the optional step when supplied
-        if step is not None:
-            parameters["step"] = str(step)
-        # add the optional lower range bound when supplied
-        if from_value is not None:
-            parameters["from"] = str(from_value)
-        # add the optional upper range bound when supplied
-        if to is not None:
-            parameters["to"] = str(to)
-        # encode the query string
-        query = urllib.parse.urlencode(parameters)
-        # request the measurement and decode the response
-        return dict(json.loads(self._get(f"/v1/windows/{window_id}/datasets/{dataset_id}/measure?{query}")))
-
-    def plot(self, window_id: int, dataset_id: int, expressions: list[str], mode: str = "add", revision: int | None = None) -> dict[str, Any]:
-        # build the chart creation document
-        document: dict[str, Any] = {"expressions": list(expressions), "mode": mode}
-        # add the optional expected revision
-        if revision is not None:
-            document["revision"] = revision
-        # send the command and hand out the created chart
-        response = json.loads(self._post(f"/v1/windows/{window_id}/datasets/{dataset_id}/charts", document))
-        return dict(response.get("chart", {}))
 
     def windows(self) -> list[dict[str, Any]]:
         # the window listing names the shells the app keeps
@@ -290,103 +237,6 @@ def load_dataset(signals: list[str] | None = None, app: App | None = None, windo
             return load_dataset(signals=signals, app=application, window_id=window_id, dataset_id=dataset_id, include_fourier=include_fourier, retry=False)
         # every other failure reaches the caller
         raise
-
-
-def _resolve_dataset(app: App | None, window_id: int | None, dataset_id: int | None) -> tuple[App, int, dict[str, Any]]:
-    # the app the request reaches
-    application = connect(app)
-    # the windows the app keeps
-    windows = application.windows()
-    # a window id names the shell the request reads
-    if window_id is None:
-        # an app without a window has nothing to query
-        if not windows:
-            raise BridgeError("the running app has no window")
-        # read the first window
-        window_id = int(windows[0]["id"])
-    # the window the request belongs to
-    window = next((entry for entry in windows if int(entry["id"]) == window_id), None)
-    # a missing window names no dataset
-    if window is None:
-        raise BridgeError(f"window {window_id} is not open")
-    # the datasets the window shows
-    descriptors = application.datasets(window_id)
-    # the dataset id defaults to the active dataset
-    if dataset_id is None:
-        active = int(window.get("active_dataset", -1))
-        # the active dataset wins when the window still shows it
-        if any(int(descriptor["id"]) == active for descriptor in descriptors):
-            dataset_id = active
-        # otherwise the first dataset is the default
-        elif descriptors:
-            dataset_id = int(descriptors[0]["id"])
-        else:
-            raise BridgeError(f"window {window_id} has no dataset")
-    # the descriptor the listing read
-    descriptor = next((entry for entry in descriptors if int(entry["id"]) == dataset_id), None)
-    # a dataset the window no longer shows names no data
-    if descriptor is None:
-        raise BridgeError(f"dataset {dataset_id} is not open in window {window_id}")
-    # hand out the resolved dataset
-    return application, window_id, descriptor
-
-
-def measure(expression: str, operation: str = "rms", app: App | None = None, window_id: int | None = None, dataset_id: int | None = None, revision: int | None = None, step: int | None = None, from_value: float | None = None, to: float | None = None) -> dict[str, Any]:
-    # resolve the app, window and dataset the query reaches
-    application, resolved_window, descriptor = _resolve_dataset(app, window_id, dataset_id)
-    # the dataset identity and the revision to send
-    resolved_dataset = int(descriptor["id"])
-    expected = int(descriptor["revision"]) if revision is None else revision
-    # retry one stale revision only when the caller did not pin it
-    for attempt in range(2):
-        try:
-            # request the measurement
-            return application.measure(resolved_window, resolved_dataset, expression, operation, expected, step, from_value, to)
-        except BridgeError as error:
-            # refresh the dataset once when the caller did not pin a revision
-            if error.status == 409 and attempt == 0 and revision is None:
-                # read the refreshed dataset listing
-                descriptors = application.datasets(resolved_window)
-                # find the refreshed revision
-                refreshed = next((entry for entry in descriptors if int(entry["id"]) == resolved_dataset), None)
-                # a closed dataset cannot retry
-                if refreshed is None:
-                    raise BridgeError(f"dataset {resolved_dataset} is not open in window {resolved_window}") from error
-                # retry with the refreshed revision
-                expected = int(refreshed["revision"])
-                continue
-            # every other failure reaches the caller
-            raise
-    raise BridgeError("the dataset revision kept changing")
-
-
-def plot(expressions: list[str], app: App | None = None, window_id: int | None = None, dataset_id: int | None = None, mode: str = "add", revision: int | None = None) -> dict[str, Any]:
-    # resolve the app, window and dataset the command reaches
-    application, resolved_window, descriptor = _resolve_dataset(app, window_id, dataset_id)
-    # the dataset identity and the revision to send
-    resolved_dataset = int(descriptor["id"])
-    expected = int(descriptor["revision"]) if revision is None else revision
-    # retry one stale revision only when the caller did not pin it
-    for attempt in range(2):
-        try:
-            # create the chart
-            return application.plot(resolved_window, resolved_dataset, expressions, mode, expected)
-        except BridgeError as error:
-            # refresh the dataset once when the caller did not pin a revision
-            if error.status == 409 and attempt == 0 and revision is None:
-                # read the refreshed dataset listing
-                descriptors = application.datasets(resolved_window)
-                # find the refreshed revision
-                refreshed = next((entry for entry in descriptors if int(entry["id"]) == resolved_dataset), None)
-                # a closed dataset cannot retry
-                if refreshed is None:
-                    raise BridgeError(f"dataset {resolved_dataset} is not open in window {resolved_window}") from error
-                # retry with the refreshed revision
-                expected = int(refreshed["revision"])
-                continue
-            # every other failure reaches the caller
-            raise
-    raise BridgeError("the dataset revision kept changing")
 
 
 def _build_dataset(app: App, window_id: int, descriptor: dict[str, Any], signals: list[str] | None, include_fourier: bool) -> Dataset:
