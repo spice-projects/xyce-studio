@@ -13,6 +13,7 @@
 #include "albor/application/application.h"
 #include "app/schematic_session.h"
 #include "ipc/live_bridge.h"
+#include "kicad/kicad_connection.h"
 
 studio::StudioApp::StudioApp(PluginConfig config, albor::Application& application, ShellFactory factory, std::shared_ptr<SchematicSession> schematic, const bool live_bridge) :
     m_application(application),
@@ -66,6 +67,16 @@ int studio::StudioApp::run() {
             // the datasets the command line named open as tabs
             primary->show_startup_datasets(m_startup_datasets);
         }
+#if defined(_WIN32)
+        // KiCad launches exec plugins hidden, so re-show the shell once the startup show state is consumed
+        if (KiCadConnection::is_kicad_mode()) {
+            // resolve the application window the primary shell created
+            if (albor::Window* window = m_application.window(primary->handle())) {
+                // a second show is not overridden by the inherited startup show state
+                window->show();
+            }
+        }
+#endif
         // the live bridge publishes the windows and datasets to the Python client
         if (m_live_bridge_enabled) {
             // the dispatcher posts through the application, which outlives this app
