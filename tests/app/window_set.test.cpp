@@ -1,4 +1,5 @@
 #include <cstddef>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -10,6 +11,12 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+
+#if defined(_WIN32)
+// clang-format off
+#include <windows.h>
+// clang-format on
+#endif
 
 #include <gtest/gtest.h>
 
@@ -157,7 +164,13 @@ namespace
     public:
         void set_pump_handler(albor::Task pump) override { m_pump = std::move(pump); }
 
-        void run() override { run_count++; }
+        void run() override {
+            // run the test hook while the application still owns its windows
+            if (on_run)
+                on_run();
+            // record the loop run
+            run_count++;
+        }
 
         void quit() override {}
 
@@ -172,6 +185,9 @@ namespace
 
         // how many times the application ran the loop
         int run_count = 0;
+
+        // the work the test observes while the application loop runs
+        std::function<void()> on_run;
     };
 } // namespace
 
@@ -480,3 +496,121 @@ TEST(StudioStudioAppChecks, a_shell_factory_exception_is_reported_instead_of_esc
     // assert
     EXPECT_EQ(code, 1);
 }
+
+#if defined(_WIN32)
+TEST(StudioStudioAppChecks, a_kicad_launch_reveals_the_hidden_primary_shell_without_a_schematic_session) {
+    // arrange: a real hidden window handed to the shell the factory builds
+    auto event_loop = std::make_unique<FakeEventLoop>();
+    albor::Application application(std::move(event_loop));
+    albor::WindowOptions options;
+    options.title = "hidden primary shell";
+    options.visible = false;
+    const albor::WindowHandle handle = application.create_window(options);
+    ASSERT_TRUE(handle.valid());
+    albor::Window* window = application.window(handle);
+    ASSERT_NE(window, nullptr);
+    bool shown = false;
+    bool native_visible = false;
+    window->set_shown_handler([&] {
+        // record that the framework reported the show
+        shown = true;
+        // record whether the native window became visible while the application still owned it
+        native_visible = ::IsWindowVisible(static_cast<HWND>(const_cast<void*>(window->native_window_handle().object()))) != 0;
+    });
+    PluginConfig config;
+    studio::StudioApp app(config, application, [&](PluginConfig&, albor::Application&, std::unique_ptr<NetlistSource>) -> std::unique_ptr<studio::ShellWindow> {
+        // return the shell that owns the real hidden window
+        return std::make_unique<FakeShellWindow>(handle);
+    });
+    _putenv_s("KICAD_API_SOCKET", "ipc:///tmp/xyce-studio-test.sock");
+    _putenv_s("KICAD_API_TOKEN", "test-token");
+    // act: run the fake loop in KiCad plugin mode without a schematic session
+    const int code = app.run();
+    // clean up the process environment before asserting
+    _putenv_s("KICAD_API_SOCKET", "");
+    _putenv_s("KICAD_API_TOKEN", "");
+    // assert: the shell window is visible to the framework and to Windows
+    ASSERT_EQ(code, 0);
+    EXPECT_TRUE(shown);
+    EXPECT_TRUE(native_visible);
+}
+
+TEST(StudioStudioAppChecks, a_kicad_launch_reveals_a_framework_visible_window_that_was_natively_hidden) {
+    // arrange: a window the framework believes visible while its native window is hidden
+    auto event_loop = std::make_unique<FakeEventLoop>();
+    FakeEventLoop* loop = event_loop.get();
+    albor::Application application(std::move(event_loop));
+    albor::WindowOptions options;
+    options.title = "natively hidden primary shell";
+    options.visible = false;
+    const albor::WindowHandle handle = application.create_window(options);
+    ASSERT_TRUE(handle.valid());
+    albor::Window* window = application.window(handle);
+    ASSERT_NE(window, nullptr);
+    window->show();
+    const HWND native = static_cast<HWND>(const_cast<void*>(window->native_window_handle().object()));
+    ASSERT_TRUE(::IsWindowVisible(native));
+    ::ShowWindow(native, SW_HIDE);
+    ASSERT_TRUE(window->visible());
+    ASSERT_FALSE(::IsWindowVisible(native));
+    bool native_visible_in_run = false;
+    loop->on_run = [&] {
+        // record whether the native window became visible before the application shutdown
+        native_visible_in_run = ::IsWindowVisible(native) != 0;
+    };
+    PluginConfig config;
+    studio::StudioApp app(config, application, [&](PluginConfig&, albor::Application&, std::unique_ptr<NetlistSource>) -> std::unique_ptr<studio::ShellWindow> {
+        // return the shell that owns the real hidden window
+        return std::make_unique<FakeShellWindow>(handle);
+    });
+    _putenv_s("KICAD_API_SOCKET", "ipc:///tmp/xyce-studio-test.sock");
+    _putenv_s("KICAD_API_TOKEN", "test-token");
+    // act: run the fake loop in KiCad plugin mode
+    const int code = app.run();
+    // clean up the process environment before asserting
+    _putenv_s("KICAD_API_SOCKET", "");
+    _putenv_s("KICAD_API_TOKEN", "");
+    // assert: the native window was visible while the application loop ran
+    ASSERT_EQ(code, 0);
+    EXPECT_TRUE(native_visible_in_run);
+}
+
+TEST(StudioStudioAppChecks, a_standalone_launch_leaves_a_hidden_primary_shell_hidden) {
+    // arrange: a real hidden window handed to the shell the factory builds
+    auto event_loop = std::make_unique<FakeEventLoop>();
+    FakeEventLoop* loop = event_loop.get();
+    albor::Application application(std::move(event_loop));
+    albor::WindowOptions options;
+    options.title = "hidden primary shell";
+    options.visible = false;
+    const albor::WindowHandle handle = application.create_window(options);
+    ASSERT_TRUE(handle.valid());
+    albor::Window* window = application.window(handle);
+    ASSERT_NE(window, nullptr);
+    ASSERT_FALSE(window->visible());
+    const HWND native = static_cast<HWND>(const_cast<void*>(window->native_window_handle().object()));
+    bool shown = false;
+    window->set_shown_handler([&] {
+        // record that the framework reported a show
+        shown = true;
+    });
+    bool native_visible_in_run = true;
+    loop->on_run = [&] {
+        // record whether the native window becomes visible while the application loop runs
+        native_visible_in_run = ::IsWindowVisible(native) != 0;
+    };
+    PluginConfig config;
+    studio::StudioApp app(config, application, [&](PluginConfig&, albor::Application&, std::unique_ptr<NetlistSource>) -> std::unique_ptr<studio::ShellWindow> {
+        // return the shell that owns the real hidden window
+        return std::make_unique<FakeShellWindow>(handle);
+    });
+    _putenv_s("KICAD_API_SOCKET", "");
+    _putenv_s("KICAD_API_TOKEN", "");
+    // act: run the fake loop outside KiCad plugin mode
+    const int code = app.run();
+    // assert: the shell window stays hidden
+    ASSERT_EQ(code, 0);
+    EXPECT_FALSE(shown);
+    EXPECT_FALSE(native_visible_in_run);
+}
+#endif
